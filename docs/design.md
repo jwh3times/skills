@@ -643,6 +643,11 @@ per-project install and the shared scripts are recorded under Architecture.
       request must predict its version in `CHANGELOG.md`, which a bot cannot do safely. Each move to
       `stamp-on-tag` adds the consumer to it. The App gains Pull requests write; the variable and
       secret it already uses go into this repository too.
+      **Amended 2026-11-25 (#117):** only the `RELEASE_APP_CLIENT_ID` variable is
+      repository-level. The App's key, `RELEASE_APP_PRIVATE_KEY`, is a secret of the
+      `consumer-sync` environment, which only `main` can deploy to, so a workflow on another branch
+      cannot read it. The consumers still keep the key as a repository secret (Decision 9); moving
+      it there too is #134.
     - **Rejected: failing a consumer's CI when it is behind.** Every merge here would turn every
       consumer's open pull requests red, the problem `stamp-on-tag` removed for Dependabot.
 11. **Boards through one script, then `/land`** (settled 2026-11-21). Landing a pull request was
