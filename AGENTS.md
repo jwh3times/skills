@@ -12,8 +12,8 @@ configured, or installed.
 
 ## Skill bodies
 
-- A skill body is identical in every repository it lands in, so re-running the install delivers fixes
-  everywhere. Repo-specific behavior is read at run time from that repository's
+- A skill body is identical in every repository it lands in, so re-running the install delivers
+  fixes everywhere. Repo-specific behavior is read at run time from that repository's
   `docs/agents/<topic>.md` settings files; machine-specific behavior from the machine config. When
   a skill needs a fact about its repository, add a setting and teach the skill's first-run step to
   propose it.

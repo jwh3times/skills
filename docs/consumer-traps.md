@@ -46,6 +46,12 @@ behavior, so it holds for every new consumer.
   changed to require #117's checks (`Whitespace`, `Check (Linux, Node 22)` and the rest) before
   #117 merged, and `land.mjs pr` read #118 as `missing-checks` until it did. Change the required
   checks in the same step as the merge that introduces them, or after it.
+- **A required check must report on every pull request.** Found in this repository's CI hardening
+  (#117, 2026-11-25). The ruleset matches a check by its name: a renamed job or matrix value is a
+  new name, which the entry above covers. A `paths` filter on a required check's workflow strands
+  every pull request that touches no matching path: the workflow never runs, the check stays
+  "Expected", and the pull request stays `BLOCKED` with nothing red. Keep required workflows
+  unfiltered, as `.github/workflows/check.yml` says beside its jobs.
 - **The release App must be installed before the ruleset can name it.** Creating the `main`
   ruleset with the App as its bypass actor fails with HTTP 422, "Actor release-stamper
   integration must be part of the ruleset source or owner organization", until the App is
@@ -85,6 +91,10 @@ behavior, so it holds for every new consumer.
   `node_modules` would otherwise leave that folder exposed to whatever deletes the rest.
 - **Whitespace.** causet checks whitespace on every file it carries from here, so skills CI runs
   `git diff --check` over the whole tree.
+- **Windows CI paths.** On GitHub's Windows runners the temporary folder is an 8.3 short path
+  (`C:\Users\RUNNER~1`). Node's JavaScript `realpathSync` keeps the short name while git prints
+  the long one, so a script that compares a path with git's output can fail on the runner alone.
+  Resolve such paths with `realpathSync.native`, as `skills/test-prover/mutate.mjs` does (#117).
 
 ## Agents and routines
 

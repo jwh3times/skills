@@ -1,9 +1,10 @@
 # Dependabot review routine
 
-The prompt of the scheduled claude.ai routine that reviews every consumer's open Dependabot pull
-requests with the `dependabot` skill. That follows Decision 12 in `docs/design.md`: one review,
-sourced from each repository, and nothing merges on its own. The routine holds the live copy, so
-change it there and here together. Everything below the line is the prompt, verbatim.
+The prompt of the scheduled claude.ai routine that reviews the open Dependabot pull requests of
+every consumer with Dependabot, and of this repository, with the `dependabot` skill. That follows
+Decision 12 in `docs/design.md`: one review, sourced from each repository, and nothing merges on
+its own. The routine holds the live copy, so change it there and here together. Everything below
+the line is the prompt, verbatim.
 
 ---
 
