@@ -755,6 +755,15 @@ per-project install and the shared scripts are recorded under Architecture.
       one. The scheduled review posts from an account with push access, which is one of the three.
     - **A fix on a Dependabot branch** waits for the user, and the branch is caught up by
       updating it from then on, never `@dependabot rebase`, which drops the fix (GT).
+    - **A fix is pushed only onto the head it was built on** (2026-12-06, #124). Until the fix
+      lands, Dependabot still maintains the branch: it rebases when a push to `main` leaves the PR
+      in conflict, and its scheduled check can rebase or retarget it, so the head can move while
+      the fix is built or reviewed. Step 8 lets a coming rebase land first, records `list --pr`'s
+      `headSha` as the build head, and checks it again before showing the diff and before the
+      push; a moved head or a non-fast-forward rejection means redoing the fix on the new head,
+      reviewing a retargeted bump again first. Rejected: a pull, a merge of the remote branch or a
+      rebase onto it, which push a tree the gates never ran on, and a force-push, which throws
+      away Dependabot's rebase.
     - **The stamped changelog line is made inert, in `stamp-changelog.mjs`** (2026-11-22). The
       stamp commit is `[skip ci]`, so the line a PR title becomes is read by no check before
       every later pull request's linters read it: LB #802's `Bump dotnet/aspnet ...` failed
