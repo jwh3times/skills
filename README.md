@@ -4,7 +4,8 @@
 
 Agent skills shared across jwh3times repositories, for Claude Code and Codex. Each skill's body is
 identical in every repository; what is specific to a repository lives in that repository's
-`docs/agents/` settings files, which each skill proposes and writes on its first run.
+`docs/agents/` settings files, which each skill that needs them proposes and writes on its first
+run.
 
 | Skill | Does |
 | --- | --- |
