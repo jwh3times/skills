@@ -860,7 +860,12 @@ per-project install and the shared scripts are recorded under Architecture.
       out: in both forked skills, in `records-audit` (not forked, so it keeps the session's
       model), and in every consumer's `.claude/agents/*.md`, where 17 agents were pinned to
       `sonnet` or `opus`. `sync-agents.mjs` drops `model` from the Codex TOML, so that side does
-      not change.
+      not change. It writes no `sandbox_mode` either (#95): Codex runs a subagent in its parent
+      turn's sandbox, and no key a custom agent file supports restricts writes
+      ([Codex's subagent docs](https://learn.chatgpt.com/docs/agent-configuration/subagents),
+      "Approvals and sandbox controls" and "Custom agent file schema"). An agent whose Claude tool
+      list cannot write gets a no-writing line at the top of its `developer_instructions`
+      instead, which is advice, not enforcement.
     - **The implementer agent is dropped.** Its only reason was to run implementation on a pinned
       Sonnet. With every agent on the caller's model, `/implement` in the session does the same
       work with the session's context, and `test-prover` checks what an implementer's tests prove.
