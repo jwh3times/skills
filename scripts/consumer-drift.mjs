@@ -184,9 +184,9 @@ export function renderMarkdown({ head, results }, dateOf = () => null) {
     lines.push(
       "",
       "By hand: on a branch of the consumer's checkout, run",
-      "`node scripts/consumer-sync.mjs <consumer-checkout>` from a clone of this repository (it re-runs",
-      "the install commands, copies the canonical scripts and runs `sync-agents.mjs`), then run",
-      "`open-pr` on that branch.",
+      "`node scripts/consumer-sync.mjs <consumer-checkout>` from a clone of this repository, then run",
+      "`open-pr` on that branch. What the script does, in order, is in this repository's `README.md`,",
+      'under "Install, and later update".',
     );
   }
   if (failed.length > 0) {
