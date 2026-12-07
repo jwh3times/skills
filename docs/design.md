@@ -25,9 +25,8 @@ layout the same way.
 `tldr` written 2026-11-26 (Decision 16), with no settings topic, and joined the shared install
 command, which each consumer takes at its next refresh. By 2026-11-27 every consumer had
 `what-next`, `land`, `dependabot`, `test-prover`, `ci-triage` and `records-audit` (the
-`consumer-drift` report at `e8d3c96`), though every one held an older `what-next` than `main`'s,
-nine an older `dependabot`, and PressGolf an older `test-prover`; `tldr` had reached causet,
-LeaseBook, magic-agenda, RaceEngineerOverlays and speed-of-light.
+`consumer-drift` report at `e8d3c96`). Which consumers are behind `main`, and on what, is work
+state: the `consumer-drift` issue lists it while any is behind (Decision 10's drift report).
 
 ## Goal
 
