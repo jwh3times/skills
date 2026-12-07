@@ -32,7 +32,11 @@ configured, or installed.
   `scripts/sync-agents.mjs` writes into consumers' `AGENTS.md`; this repository takes none of it.
 - This repository installs its own skills: `.agents/skills/` holds copies of `skills/`, and
   `.claude/skills/` mirrors those. Edit only `skills/`; `npm run build` refreshes both. Its own
-  settings are in `docs/agents/`.
+  settings are in `docs/agents/`. A new skill is installed once, with
+  `npx skills@1.7.4 add ./ -s <name> -a codex --copy -y`, before `npm run build` picks it up. Once
+  the `shared-skills` block lists it, `npm run check` fails until `skills/<name>` is committed:
+  `scripts/consumer-drift.test.mjs` checks each listed skill, which `consumer-drift.mjs` reads
+  from `HEAD`, not from the index.
 - It also installs the `mattpocock/skills` snapshot its consumers do, so the flow's routes
   (`/diagnosing-bugs`, `/triage`, `/implement`) work here too. They are never edited here. Moving
   the snapshot is the `mattpocock/skills` command in `settings/agents-md.md`'s `shared-skills`

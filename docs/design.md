@@ -62,8 +62,8 @@ setup flow);
 magic-agenda has `releases.md`; caitlyn-holland-vip already moved its handoff transport into
 `docs/agents/handoffs.md`.
 
-**Each skill configures itself on first run.** The `skills` CLI copies files and (as far as known)
-runs nothing at install. So every skill opens with a step 0:
+**A skill configures itself on first run.** The `skills` CLI copies files and (as far as known)
+runs nothing at install. So every skill that reads settings opens with a step 0:
 
 > Read the settings files this skill needs. If one is missing, or lacks a setting this version needs:
 > scan the repository (manifests, CI workflows, `CHANGELOG.md`, tag history, recent merged PRs for
