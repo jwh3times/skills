@@ -266,9 +266,11 @@ test("the by-hand steps run consumer-sync.mjs in the consumer's checkout, then o
   assert.match(byHand, /`open-pr`/);
   const section = byHand.match(/`README\.md`, under "([^"]+)"/)?.[1];
   assert.ok(section, "the by-hand text names a README.md section");
-  const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
-  assert.match(readme, new RegExp(`^## ${section}\\r?$`, "m"));
-  assert.match(readme.slice(readme.indexOf(`## ${section}`)), /consumer-sync\.mjs/);
+  const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8").replace(/\r\n/g, "\n");
+  const headings = readme.split(/^(?=## )/m);
+  const body = headings.find((part) => part.split("\n")[0] === `## ${section}`);
+  assert.ok(body, `README.md has a "## ${section}" heading`);
+  assert.match(body, /consumer-sync\.mjs/);
 });
 
 test("versionDate finds the upstream commit whose copy a consumer still has", () => {
