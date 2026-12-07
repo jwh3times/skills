@@ -80,7 +80,7 @@ const RULES = [
 
 // A repository held in memory. Each read takes the next of a list of PR states, so a wait can be
 // replayed; the last state repeats.
-function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }, alerts = [], runs = [], history, tags = [], workflowRuns = {}, checkRuns = {}, failures = [] } = {}) {
+function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }, alerts = [], runs = [], history, tags = [], workflowRuns = {}, checkRuns = {}, failures = [], prCommits = [] } = {}) {
   const calls = [];
   let prIndex = 0;
   const failNext = [...failures];
@@ -133,6 +133,7 @@ function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }
     fail();
     if (endpoint.includes("/rules/branches/")) return rules;
     if (endpoint.includes("/code-scanning/alerts")) return alerts;
+    if (/\/pulls\/\d+\/commits/.test(endpoint)) return prCommits;
     if (endpoint.includes("/actions/runs?head_sha=")) return { workflow_runs: runs };
     const workflow = /\/actions\/workflows\/([^/]+)\/runs/.exec(endpoint);
     if (workflow) return { workflow_runs: workflowRuns[decodeURIComponent(workflow[1])] ?? [] };
@@ -275,6 +276,36 @@ test("a bot's PR skips the mention lookup, and a Dependabot author is flagged", 
   assert.equal(result.dependabot, true);
   assert.deepEqual(result.mentioned, []);
   assert.equal(repo.calls.some((call) => call.query?.startsWith("query Issues(")), false);
+});
+
+const DEPENDABOT_PR = { author: { typename: "Bot", login: "dependabot" }, body: "Bumps x.", closing: [] };
+const prCommit = (sha, login) => ({ sha, author: login ? { login } : null });
+
+test("a Dependabot PR with a commit by anyone else is one Dependabot no longer manages", () => {
+  const repo = fakeRepo({
+    prs: [pullRequest(DEPENDABOT_PR)],
+    prCommits: [prCommit("b1", "dependabot[bot]"), prCommit("c2", "someone"), prCommit("d3", null)],
+  });
+  const { result } = runWith(repo, ["pr", "--repo", REPO, "--pr", "7"]);
+  assert.equal(result.dependabot, true);
+  assert.equal(result.maintainedByDependabot, false);
+  assert.deepEqual(result.othersCommitted, ["c2", "d3"]);
+});
+
+test("a Dependabot PR with only Dependabot's commits is managed by it", () => {
+  const repo = fakeRepo({ prs: [pullRequest(DEPENDABOT_PR)], prCommits: [prCommit("b1", "dependabot[bot]")] });
+  const { result } = runWith(repo, ["pr", "--repo", REPO, "--pr", "7"]);
+  assert.equal(result.maintainedByDependabot, true);
+  assert.deepEqual(result.othersCommitted, []);
+});
+
+test("a PR Dependabot did not open is not managed by it, and its commits are not read", () => {
+  const other = fakeRepo({ prCommits: [prCommit("c2", "someone")] });
+  const { result: human } = runWith(other, ["pr", "--repo", REPO, "--pr", "7"]);
+  assert.equal(human.dependabot, false);
+  assert.equal(human.maintainedByDependabot, false);
+  assert.equal("othersCommitted" in human, false);
+  assert.equal(other.calls.some((call) => call.endpoint?.includes("/commits")), false);
 });
 
 test("a blocked PR with every check green lists its open code scanning alerts", () => {
