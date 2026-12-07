@@ -111,3 +111,9 @@ behavior, so it holds for every new consumer.
 - **Cloud routines.** The claude.ai routine environment answers GraphQL with 403, so helpers a
   routine runs must use REST only (`dependabot.mjs` does). The job-log host is blocked there too:
   see [the Dependabot review routine's prompt](routines/dependabot-review.md).
+- **Codex read-only agents.** A Codex agent that `sync-agents.mjs` generates is not read-only,
+  whatever its Claude tool list says: one whose tools cannot write carries only a no-writing line
+  in its instructions, which is advice (Decision 14 in [the design](design.md)). To keep a Codex
+  subagent from writing, run the parent session read-only (`codex --sandbox read-only`). Four
+  consumers' own docs promised the `sandbox_mode = "read-only"` line `sync-agents.mjs` used to
+  write (#146).
