@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -256,7 +256,7 @@ test("the report has a row per consumer behind, the failures, and who is current
   assert.match(markdown, /Current: o\/c\./);
 });
 
-test("the by-hand steps run consumer-sync.mjs in the consumer's checkout, then open-pr", () => {
+test("the by-hand steps run consumer-sync.mjs in the consumer's checkout, then open-pr, and name the README section that lists its steps", () => {
   const markdown = renderMarkdown({
     head: "f00ba47",
     results: [{ repo: "o/b", sync: false, items: [{ kind: "skill", name: "ship", state: "missing" }] }],
@@ -264,6 +264,13 @@ test("the by-hand steps run consumer-sync.mjs in the consumer's checkout, then o
   const byHand = markdown.slice(markdown.indexOf("By hand:")).replace(/\s+/g, " ");
   assert.match(byHand, /`node scripts\/consumer-sync\.mjs <consumer-checkout>`/);
   assert.match(byHand, /`open-pr`/);
+  const section = byHand.match(/`README\.md`, under "([^"]+)"/)?.[1];
+  assert.ok(section, "the by-hand text names a README.md section");
+  const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8").replace(/\r\n/g, "\n");
+  const headings = readme.split(/^(?=## )/m);
+  const body = headings.find((part) => part.split("\n")[0] === `## ${section}`);
+  assert.ok(body, `README.md has a "## ${section}" heading`);
+  assert.match(body, /consumer-sync\.mjs/);
 });
 
 test("versionDate finds the upstream commit whose copy a consumer still has", () => {
