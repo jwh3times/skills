@@ -284,12 +284,26 @@ const prCommit = (sha, login) => ({ sha, author: login ? { login } : null });
 test("a Dependabot PR with a commit by anyone else is one Dependabot no longer manages", () => {
   const repo = fakeRepo({
     prs: [pullRequest(DEPENDABOT_PR)],
-    prCommits: [prCommit("b1", "dependabot[bot]"), prCommit("c2", "someone"), prCommit("d3", null)],
+    prCommits: [prCommit("b1", "dependabot[bot]"), prCommit("c2", "someone")],
   });
   const { result } = runWith(repo, ["pr", "--repo", REPO, "--pr", "7"]);
   assert.equal(result.dependabot, true);
   assert.equal(result.maintainedByDependabot, false);
-  assert.deepEqual(result.othersCommitted, ["c2", "d3"]);
+  assert.deepEqual(result.othersCommitted, ["c2"]);
+});
+
+test("only Dependabot's own login counts as Dependabot's commit; an unlinked author does not", () => {
+  const repo = fakeRepo({
+    prs: [pullRequest(DEPENDABOT_PR)],
+    prCommits: [
+      prCommit("b1", "dependabot[bot]"),
+      prCommit("e4", "dependabot-preview[bot]"),
+      prCommit("f5", "not-dependabot"),
+      prCommit("d3", null),
+    ],
+  });
+  const { result } = runWith(repo, ["pr", "--repo", REPO, "--pr", "7"]);
+  assert.deepEqual(result.othersCommitted, ["e4", "f5", "d3"]);
 });
 
 test("a Dependabot PR with only Dependabot's commits is managed by it", () => {

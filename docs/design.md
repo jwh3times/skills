@@ -696,6 +696,13 @@ per-project install and the shared scripts are recorded under Architecture.
       The pointer to `landing.md` is the `Guide` setting, so causet's `docs/agents/merging.md`
       is settings only, `Merge command: none` among them. Run against causet#470, `pr` flags the
       `Part of #469` that closed #469.
+    - **`Dependabot catch-up` only while Dependabot manages the PR** (2026-12-06, #136). `pr`
+      reads a Dependabot PR's commits and reports `maintainedByDependabot`, false once
+      `othersCommitted` lists a commit by anyone else, as `dependabot.mjs` does; `dependabot`
+      still means the author. Step 3 runs `Dependabot catch-up` only while it is true and
+      `Catch-up` otherwise, and step 2 stops on such a PR's conflicts like any other PR's:
+      Dependabot no longer rebases it, `@dependabot recreate` would drop the pushed commit, and a
+      `--rebase` update would replay the tested commit under a new sha.
 
 12. **One Dependabot review, sourced from each repository, and nothing merges on its own**
     (settled 2026-11-22). A scheduled "Dependabot PR reviewer" routine reviewed every repository's

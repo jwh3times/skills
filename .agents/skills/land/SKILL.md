@@ -64,7 +64,7 @@ Keep `headSha` as the head being landed, and `closing` and `mentioned` for step 
 | `merged` | Already merged: take `mergeCommit` to step 6. |
 | `closed` | Stop. A Dependabot PR closed by a rebase may have a replacement (`gh pr list --author app/dependabot`); report it. It is a new PR, so it needs approval unless the `Guide` says otherwise, and its diff is read again for packages the first lacked. |
 | `draft` | Stop and ask. |
-| `conflicts` | A PR Dependabot still manages (`maintainedByDependabot`): step 3, whose `Dependabot catch-up` rebases it. Any other, a Dependabot PR carrying someone else's commit included: stop and report. Resolving a conflict is a change to the branch, which a merge approval does not cover; offer it. |
+| `conflicts` | A PR Dependabot still manages (`maintainedByDependabot`): step 3, whose `Dependabot catch-up` brings it up to date. Any other, a Dependabot PR carrying someone else's commit included: stop and report. Resolving a conflict is a change to the branch, which a merge approval does not cover; offer it. |
 | `behind` | Step 3. |
 | `pending`, `failed`, `missing-checks`, `blocked` | Step 4. |
 | `ready` | Step 5. |
