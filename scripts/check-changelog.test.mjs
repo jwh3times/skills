@@ -108,6 +108,14 @@ test("reads backticked Ignore patterns, and nothing else in the setting", () => 
   assert.deepEqual(ignorePatterns(null), []);
 });
 
+test("reads an Ignore list under none, as a scheme other than per-merge writes it", () => {
+  const patterns = ignorePatterns("none\n\n- **Ignore:** `v0.1.*`");
+  assert.equal(patterns.length, 1);
+  assert.ok(patterns[0].test("v0.1.6"));
+  assert.ok(!patterns[0].test("v0.2.0"));
+  assert.deepEqual(ignorePatterns("none"), []);
+});
+
 test("per-merge passes when the newest section names the next version", () => {
   assert.deepEqual(
     checkPerMerge({ changelog, tags: ["v1.2.11"], next: "1.2.12", skippedTags: null }),
