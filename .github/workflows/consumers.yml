@@ -187,9 +187,10 @@ jobs:
             git diff --stat HEAD~1 HEAD | tail -n 25
             echo '```'
             echo
-            echo "Opened by the Consumers workflow in ${GITHUB_REPOSITORY}, which rewrites this branch from"
-            echo "main whenever a run has something to sync; push nothing to it. It needs no changelog"
-            echo "fragment: the Version workflow writes this merge's section from the PR title."
+            echo "Opened by the Consumers workflow in ${GITHUB_REPOSITORY}, which rewrites this branch"
+            echo "from this repository's main whenever a run has something to sync; push nothing to it."
+            echo "It needs no changelog fragment: the Version workflow writes this merge's section from"
+            echo "the PR title."
           } > "$RUNNER_TEMP/body.md"
 
           number=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
