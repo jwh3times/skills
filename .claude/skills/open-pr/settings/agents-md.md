@@ -15,11 +15,11 @@ The flow skills are this repository's binding process for changing code. Read
 no ready issue exists. `/ask-matt` maps the flow itself.
 
 - **The gate.** Every code edit starts from a ready issue: an open `ready-for-agent` issue whose body
-  is a `/to-spec` spec, a `/to-tickets` ticket or a Filing drift record (a `documentation` issue
-  with What's wrong, What's needed and Done when sections), or that carries a `/triage` brief, or a
-  `bug` issue worked through `/diagnosing-bugs`, which needs the number and no spec. With none, stop
-  before the first edit and route the user. Reading code, running tests and answering questions need
-  no issue.
+  is a `/to-spec` spec, a `/to-tickets` ticket or a Filing drift record (labelled `documentation`,
+  with `## What's wrong`, `## What's needed` and `## Done when`), or that carries a `/triage`
+  brief, or a `bug` issue worked through `/diagnosing-bugs`, which needs the number and no spec.
+  With none, stop before the first edit and route the user. Reading code, running tests and
+  answering questions need no issue.
 - **Private work.** A ready issue in the private tracker counts. Its number stays out of the branch,
   the PR, commits and public issues, and it is closed by hand after the merge.
 - **The human starts every phase.** `/wayfinder`, `/grill-with-docs`, `/to-spec`, `/to-tickets`,

@@ -42,8 +42,7 @@ It is ready when it is open and one of:
 
 A **Filing drift record** is an issue labelled `documentation` whose body has all three of
 `## What's wrong`, `## What's needed` and `## Done when`: the record the **Filing drift** procedure
-in `issue-tracker.md` files. An issue with only some of those headings, or without the label, is
-not one.
+in `issue-tracker.md` files.
 
 Any other triage label, no triage label, and a `wayfinder:*` map ticket are not ready. A
 `ready-for-agent` label on any other free-form body is a raw issue. Reading code, running tests and
