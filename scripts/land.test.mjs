@@ -408,6 +408,20 @@ test("after a merge, an issue GitHub does not close ends the wait after a minute
   assert.equal(slept, 60_000);
 });
 
+test("after a merge, the window, not the wait, ends the poll when each read takes time", () => {
+  const time = clock();
+  const repo = fakeRepo({ prs: [pullRequest({ state: "MERGED" })] });
+  const graphql = (...args) => {
+    time.sleep(1_500);
+    return repo.graphql(...args);
+  };
+  const argv = ["pr", "--repo", REPO, "--pr", "7", "--wait", "300"];
+  const result = runCommand(argv, { graphql, rest: repo.rest, sleep: time.sleep, now: time.now });
+  assert.equal(result.closing[0].state, "OPEN");
+  assert.equal(result.timedOut, false);
+  assert.ok(result.waitedSeconds >= 60 && result.waitedSeconds < 90, `waited ${result.waitedSeconds}s`);
+});
+
 test("after a merge, a wait with every closing issue closed, or none, returns at once", () => {
   for (const closing of [[], [{ number: 3, state: "CLOSED", repo: REPO }]]) {
     const merged = pullRequest({ state: "MERGED", closing });
