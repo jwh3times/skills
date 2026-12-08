@@ -1,8 +1,8 @@
 # Traps across the consumers
 
-Facts learned while rolling the shared skills and scripts out to the consumer repositories. They
-hold for more than one consumer, so none of them belongs in a single repository's
-`docs/agents/`. A trap that turns out to belong to one repository moves there.
+Facts learned in this repository or while rolling the shared skills and scripts out to the
+consumer repositories. They hold for more than one consumer, so none of them belongs in a single
+repository's `docs/agents/`. A trap that turns out to belong to one repository moves there.
 
 ## Setting up a consumer
 
