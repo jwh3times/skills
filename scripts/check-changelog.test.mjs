@@ -108,7 +108,7 @@ test("reads backticked Ignore patterns, and nothing else in the setting", () => 
   assert.deepEqual(ignorePatterns(null), []);
 });
 
-test("reads an Ignore list under none, as a scheme other than per-merge writes it", () => {
+test("reads an Ignore list after none, the value records-audit reads under stamp-on-tag", () => {
   const patterns = ignorePatterns("none\n\n- **Ignore:** `v0.1.*`");
   assert.equal(patterns.length, 1);
   assert.ok(patterns[0].test("v0.1.6"));

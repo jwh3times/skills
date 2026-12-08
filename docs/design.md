@@ -598,7 +598,7 @@ per-project install and the shared scripts are recorded under Architecture.
      exactly what that merge deployed; its tree holds the fragment, and the release notes carry the
      section. **Amended 2026-12-08 (#152):** a tag from before the move that never had a section
      (VA's `v0.1.1`–`v0.1.6`) goes in a `Skipped tags` **Ignore** list, which `records-audit` reads
-     under any scheme; the rest of `Skipped tags` still does not apply.
+     under this scheme too; the rest of `Skipped tags` still does not apply.
    - **One GitHub App pushes the stamp.** `GITHUB_TOKEN` cannot be a ruleset bypass actor, so a
      user-owned App is installed on each consumer, added as a bypass actor on its `main` ruleset,
      with its key as a repository secret: a human step per consumer. App-token pushes trigger

@@ -37,11 +37,12 @@ setting below is a `##` heading in that file.
   With any other scheme, `none`.
 
   Under any scheme, may add a bulleted **Ignore** list of three-part tag patterns that predate the
-  changelog, each in backticks with `*` as its only wildcard (e.g. `v0.1.*`), so a value can be
-  `none` followed by ``- **Ignore:** `v0.1.*` ``. `records-audit` skips the tags it matches under
-  every scheme; `open-pr` and `scripts/check-changelog.mjs` read it under `per-merge`, the one
-  scheme whose check needs a section for every tag. Four-part tags (`v1.0.0.x`) never need one:
-  every reader takes only three-part tags.
+  changelog, each in backticks with `*` as its only wildcard (e.g. `v0.1.*`): with `stamp-on-tag`,
+  the value is `none`, a blank line, then ``- **Ignore:** `v0.1.*` ``. `open-pr` leaves the tags it
+  matches out of its version baseline, and `records-audit` out of its tags-against-sections check
+  (run with `per-merge` and `stamp-on-tag`); with `per-merge`, `open-pr`'s skipped-tags step and
+  `scripts/check-changelog.mjs` skip them too. Four-part tags (`v1.0.0.x`) never need one: every
+  reader takes only three-part tags.
 - **Default:** `backfill` with `Scheme: per-merge`; otherwise `none`.
 - **Discover:** tags with no section in `CHANGELOG.md`, and a changelog preamble or archive note
   that names tags predating it (an **Ignore** list for those). Write the heading only for
