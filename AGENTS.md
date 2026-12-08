@@ -78,11 +78,12 @@ configured, or installed.
   `git diff --check "$(git mktree </dev/null)" HEAD`, the whitespace rule the strictest consumer
   enforces on every file it copies from here, so no trailing space or blank line at a file's end.
 - The `main` ruleset requires every `.github/workflows/check.yml` job by its check name (Linux on
-  Node 22 and 26, Windows on Node 26, and Whitespace), with the branch up to date, and CodeQL code
-  scanning. Renaming a job or changing the matrix there needs the ruleset's required checks
-  changed when it merges, not before (`docs/consumer-traps.md`), or every pull request waits on a
-  check that never reports. Every action is pinned to a full commit SHA, which the repository's
-  Actions settings require, and Dependabot moves the pins.
+  Node 22 and 26, Windows on Node 26, and Whitespace), with the branch up to date, CodeQL code
+  scanning, and code quality results (its `code_quality` rule, at severity `warnings`). Renaming a
+  job or changing the matrix there needs the ruleset's required checks changed when it merges, not
+  before (`docs/consumer-traps.md`), or every pull request waits on a check that never reports.
+  Every action is pinned to a full commit SHA, which the repository's Actions settings require,
+  and Dependabot moves the pins.
 
 ## Consumer repositories
 
