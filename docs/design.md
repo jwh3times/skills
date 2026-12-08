@@ -716,6 +716,15 @@ per-project install and the shared scripts are recorded under Architecture.
       `Catch-up` otherwise, and step 2 stops on such a PR's conflicts like any other PR's:
       Dependabot no longer rebases it, `@dependabot recreate` would drop the pushed commit, and a
       `--rebase` update would replay the tested commit under a new sha.
+    - **Only a `@dependabot rebase` catch-up takes a conflict** (2026-12-08, #155). GitHub refuses
+      to update a conflicting branch: in a scratch repository, `gh pr update-branch` and
+      `gh pr update-branch --rebase` on a conflicting PR both exit 1 with `Cannot update PR branch
+      due to conflicts` and leave the head where it was, while a PR that was only behind updates.
+      So step 2 sends a managed PR's conflicts to step 3 only when `Dependabot catch-up` is the
+      comment, and otherwise stops and reports; step 3 stops on a catch-up that fails instead of
+      waiting for a head that will not move. For a PR someone pushed a fix to, the offer on a
+      conflict is `@dependabot recreate` and the fix pushed again. No test covers the routing:
+      it is the skill's prose, and the behavior it rests on is GitHub's.
 
 12. **One Dependabot review, sourced from each repository, and nothing merges on its own**
     (settled 2026-11-22). A scheduled "Dependabot PR reviewer" routine reviewed every repository's
@@ -774,7 +783,10 @@ per-project install and the shared scripts are recorded under Architecture.
       association, link and time: it never counts, whatever it says, and the skill reports each
       one. The scheduled review posts from an account with push access, which is one of the three.
     - **A fix on a Dependabot branch** waits for the user, and the branch is caught up by
-      updating it from then on, never `@dependabot rebase`, which drops the fix (GT).
+      updating it from then on, never `@dependabot rebase` (GT). GitHub documents that
+      Dependabot stops rebasing a PR once someone else's commits are on it, and that
+      `@dependabot recreate` overwrites them; it does not document what `@dependabot rebase`
+      does then (checked 2026-12-08, #155).
     - **A fix is pushed only onto the head it was built on** (2026-12-06, #124). Until the fix
       lands, Dependabot still maintains the branch: it rebases when a push to `main` leaves the PR
       in conflict, and its scheduled check can rebase or retarget it, so the head can move while
