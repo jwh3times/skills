@@ -73,8 +73,8 @@ and wait for the user to run it.
 | Not sure what to pick up | `/what-next`, which ranks the open work and names its route |
 
 "Nobody has started" means open, with no open blocker, no assignee, and no open PR naming it.
-Tickets `/to-spec` and `/to-tickets` publish, and the records Filing drift files, are already
-`ready-for-agent`: they go to `/implement`, not `/triage`.
+Tickets `/to-spec` and `/to-tickets` publish, and the issues Filing drift files (not its board
+drafts), are already `ready-for-agent`: they go to `/implement`, not `/triage`.
 
 ### Phases
 
