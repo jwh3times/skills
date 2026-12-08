@@ -60,7 +60,7 @@ no ready issue exists. `/ask-matt` maps the flow itself.
 `test-prover`, `ci-triage`, `records-audit` and `tldr` install from `jwh3times/skills`, and are
 never edited here: reinstalling overwrites a local edit.
 A fix goes upstream, and what they need to know about this repository goes in the settings files
-under `docs/agents/`, which each skill proposes on first run.
+under `docs/agents/`, which each skill that needs them proposes on first run.
 
 The other shared skills come from one `mattpocock/skills` snapshot (v1.3.2, pinned by commit), the
 same in every repository, and are never edited here either: what they need to know goes in this
