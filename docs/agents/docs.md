@@ -24,10 +24,10 @@
 - `skills/handoff/machine-config.md` — how the Handoffs folder reaches a machine, and its machine
   label. **When:** a transport, a key or a reader of the machine config changes.
 - `skills/dependabot/resolution.md` — how a review reads each ecosystem's lockfile install (peers,
-  pnpm's unmet peers, uv, NuGet, Go). **When:** a resolution signal is found to mislead a verdict, or
-  an ecosystem is added.
-- `settings/*.md` — the settings catalog that installs with each skill. **When:** a setting is added,
-  renamed or removed, or a default changes.
+  pnpm's unmet peers, uv, NuGet, Go). **When:** a resolution signal is found to mislead a verdict,
+  or an ecosystem is added.
+- `settings/*.md` — the settings catalog that installs with each skill. **When:** a setting is
+  added, renamed or removed, or a default changes.
 - `skills/*/settings/*.md` — copies of `settings/` that `npm run build` generates. `frozen`.
 - `.agents/skills/*/**` — installed skills, mirrored to `.claude/skills/`: copies of `skills/`,
   which `npm run build` refreshes, and the `mattpocock/skills` snapshot. `frozen`: edit `skills/`,
@@ -38,9 +38,9 @@
   consumer is added or removed, or moves to or from `stamp-on-tag`; the workflow changes what it
   reports, when it closes the `consumer-drift` issue, or how it syncs.
 - `CLAUDE.md` — `@AGENTS.md` only. **When:** never for operating context.
-- `README.md` — what is published, how to install it, and the scripts a repository copies. **When:**
-  a skill is added to or removed from `skills/`, an install command changes, or a canonical script is
-  added or removed.
+- `README.md` — what is published, how to install it, and the scripts a repository copies.
+  **When:** a skill is added to or removed from `skills/`, an install command changes, or a
+  canonical script is added or removed.
 
 ## Drift probes
 
