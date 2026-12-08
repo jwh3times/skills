@@ -389,6 +389,35 @@ test("--moved-from waits past the old head's behind or conflicts until a new hea
   assert.throws(() => parseArgs(["release", "--repo", REPO, "--sha", MERGE, "--workflow", "v.yml", "--moved-from", HEAD]), /only pr/);
 });
 
+test("after a merge, a wait polls until GitHub closes the issues the PR closes", () => {
+  const open = pullRequest({ state: "MERGED", closing: [{ number: 3, state: "OPEN", repo: REPO }] });
+  const closed = pullRequest({ state: "MERGED", closing: [{ number: 3, state: "CLOSED", repo: REPO }] });
+  const { result, slept } = runWith(fakeRepo({ prs: [open, closed] }), ["pr", "--repo", REPO, "--pr", "7", "--wait", "60"]);
+  assert.equal(result.verdict, "merged");
+  assert.deepEqual(result.closing, [{ repo: REPO, number: 3, state: "CLOSED" }]);
+  assert.equal(result.timedOut, false);
+  assert.equal(slept, 20_000);
+});
+
+test("after a merge, an issue GitHub does not close ends the wait after a minute, not at its end", () => {
+  const open = pullRequest({ state: "MERGED", closing: [{ number: 3, state: "OPEN", repo: REPO }] });
+  const { result, slept } = runWith(fakeRepo({ prs: [open] }), ["pr", "--repo", REPO, "--pr", "7", "--wait", "300"]);
+  assert.equal(result.verdict, "merged");
+  assert.deepEqual(result.closing, [{ repo: REPO, number: 3, state: "OPEN" }]);
+  assert.equal(result.timedOut, false);
+  assert.equal(slept, 60_000);
+});
+
+test("after a merge, a wait with every closing issue closed, or none, returns at once", () => {
+  for (const closing of [[], [{ number: 3, state: "CLOSED", repo: REPO }]]) {
+    const merged = pullRequest({ state: "MERGED", closing });
+    const { result, slept } = runWith(fakeRepo({ prs: [merged] }), ["pr", "--repo", REPO, "--pr", "7", "--wait", "300"]);
+    assert.equal(result.verdict, "merged");
+    assert.equal(result.timedOut, false);
+    assert.equal(slept, 0);
+  }
+});
+
 test("every query asks for __typename as typename, which some consumers' lint requires", () => {
   const repo = fakeRepo({
     prs: [pullRequest({ mergeStateStatus: "BLOCKED" })],
