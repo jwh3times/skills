@@ -90,11 +90,12 @@ behavior, so it holds for every new consumer.
   Unlink any junction inside that worktree first. On Windows, a junction to another checkout's
   `node_modules` would otherwise leave that folder exposed to whatever deletes the rest.
 - **A sync pull request takes no commits.** The Consumers workflow rewrites a consumer's
-  `chore/take-skills` branch from that consumer's `main` on every run, with `git push --force`,
-  and the PR body says to push nothing to it. A commit pushed there is gone at the workflow's
-  next run, after the next push to `main` here or the daily one (2026-12-07: apexracers#647 and
-  magic-agenda#763 lost #146's doc fixes within hours). An edit a sync makes necessary in a
-  consumer's own files goes in a PR of its own.
+  `chore/take-skills` branch from that consumer's `main` whenever a run has something to sync,
+  with `git push --force`, and the PR body says to push nothing to it. A commit pushed there is
+  gone at the next such run, after the next push to `main` here or the daily one (2026-12-07:
+  apexracers#647 and magic-agenda#763 lost #146's doc fixes within hours); it survives only while
+  the consumer already matches. An edit a sync makes necessary in a consumer's own files goes in a
+  PR of its own.
 - **Whitespace.** causet checks whitespace on every file it carries from here, so skills CI runs
   `git diff --check` over the whole tree.
 - **Windows CI paths.** On GitHub's Windows runners the temporary folder is an 8.3 short path
