@@ -938,12 +938,12 @@ per-project install and the shared scripts are recorded under Architecture.
       and moves `docs/agents/ship.md` to `docs/agents/open-pr.md` unless the new file exists. A
       consumer's own prose that names `/ship` or `docs/agents/ship.md` outside the shared blocks is
       fixed in its sync PR.
-      **Amended 2026-12-08 (#178):** only where the sync PR is the user's own. For a consumer the
-      Consumers workflow syncs (`sync: true` in `consumers.json`), that prose is fixed in a PR of
-      its own, not in its `chore/take-skills` PR: the workflow rewrites that branch from the
-      consumer's `main` whenever a run has something to sync, which drops a commit pushed there
-      (`docs/consumer-traps.md`, "A sync pull request takes no commits"). A consumer refreshed by
-      hand still fixes it on its sync branch, where `open-pr` runs.
+      **Amended 2026-12-08 (#178):** a consumer refreshed by hand still fixes it on its sync
+      branch, where `open-pr` runs. A consumer the Consumers workflow syncs (`sync: true` in
+      `consumers.json`) fixes it in a PR of its own, not in its `chore/take-skills` PR: the
+      workflow rewrites that branch from the consumer's `main` whenever a run has something to
+      sync, which drops a commit pushed there (`docs/consumer-traps.md`, "A sync pull request
+      takes no commits").
 16. **`tldr`: a ten-line catch-up, read-only** (settled 2026-11-26, #126). The long reports
     (`open-pr`, `land`, `end-session`) stay as they are; `tldr` is a separate lens the user or the
     model reaches for ("tl;dr", "catch me up", "where are we"), in three parts: **Done** with each
