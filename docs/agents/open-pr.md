@@ -6,7 +6,3 @@
   committing what it regenerates.
 - repo root: `git diff --check "$(git mktree </dev/null)" HEAD` (CI's `Whitespace` job), over the
   committed tree, fixed by correcting each whitespace error it names.
-
-## Issue link
-
-none
