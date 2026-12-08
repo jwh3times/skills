@@ -62,10 +62,11 @@ configured, or installed.
   under `metadata: helpers:` (`end-session/board.mjs`), and `npm run build` writes it a copy in
   its own folder. Edit only the source, `skills/end-session/board.mjs`; the copies are generated,
   and `npm run check` fails when one drifts, when a skill calls another skill's copy, or when a
-  skill's body or a settings copy it installs calls a helper the skill neither owns nor names. So
-  a settings topic names a helper's path (`.agents/skills/<skill>/board.mjs`) only when every skill
-  that installs it carries the helper; any other topic points at the command in one that does, as
-  **Filing drift** in `settings/issue-tracker.md` points at step 4 of `human-follow-up.md`'s.
+  skill's body or a settings copy it installs calls, by its path, a helper the skill neither owns
+  nor names. So a settings topic writes a helper's path (`.agents/skills/<skill>/board.mjs`) only
+  when every skill that installs it carries the helper. Any other topic refers to the command in
+  a topic that does: **Filing drift** in `settings/issue-tracker.md` refers to the board command
+  in `settings/human-follow-up.md`.
 - `test-prover` and `ci-triage` run in a forked subagent (`context: fork` in their frontmatter),
   and every forked skill and agent file takes `model: inherit`, never a pinned model (Decision 14
   in `docs/design.md`). A session that launches a subagent passes no model override either: the
