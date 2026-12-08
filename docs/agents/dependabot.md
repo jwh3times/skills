@@ -10,9 +10,11 @@ lockfile to reproduce, so a review reads the workflows each bumped action is use
   only Node's standard library.
 - Every `uses:` is pinned to a full commit SHA with a `# vX.Y.Z` comment, and the repository's
   Actions settings require SHA pins: a bump that leaves a tag reference fails every run.
-- CI runs `npm run check` on Linux with Node 22 and 26, and on Windows with Node 26 (`check.yml`).
-  An action major that changes `actions/setup-node`'s inputs or `actions/checkout`'s defaults
-  (credentials, fetch depth) reaches every job.
+- CI runs `npm run check` on Linux with Node 22 and 26, and on Windows with Node 26, and the
+  `Whitespace` job's `git diff --check` on Linux (`check.yml`): all four are required checks. An
+  action major that changes `actions/checkout`'s defaults (credentials, fetch depth) reaches every
+  job, `Whitespace` included; one that changes `actions/setup-node`'s inputs reaches the `Check`
+  jobs.
 - `consumers.yml`'s sync job runs `actions/create-github-app-token` with the release App's key, in
   the `consumer-sync` environment, and pushes to each synced consumer with the token. A bump of
   that action, or of `actions/checkout` there, is always reviewed against both of its steps.
