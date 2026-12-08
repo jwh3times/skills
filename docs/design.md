@@ -88,8 +88,9 @@ into `skills/<name>/settings/`, so every installed skill carries the definitions
 skill owns into each skill that names it under `metadata: helpers:` (`end-session/board.mjs`),
 with a generated-file comment after the shebang, so no skill needs another installed beside it to
 run it (2026-11-27, #76). Its check fails on a stale, missing or orphaned copy, on a copy that
-would replace a file the build did not write, and on a `SKILL.md` or settings copy that calls a
-named helper through any folder but its own.
+would replace a file the build did not write, on a `SKILL.md` or settings copy that calls a
+named helper through any folder but its own, and on one that calls a helper through its own
+folder (or a catalog topic's `<skill>` placeholder) when the skill neither owns nor names it.
 
 **Hooks cover genuinely repo-only steps.** A skill names fixed points ("before fast checks", "after
 sync", "extra cleanup"); a repo settings file may list steps under a hook, which the skill runs at
