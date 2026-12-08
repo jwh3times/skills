@@ -154,7 +154,7 @@ step on or off), **step** (selects one of several implementations), **hook** (re
 | Dev stack | status/stop commands and banned commands: `docker compose ps` (AR), `dev.ps1 down`, `reset-db` banned (LB), `supabase stop` (NC), `-v` banned (GT) | value |
 | Generated-config check | command; always (AR, CA, VA) or only when agent/skill sources changed (CH, LB, PG) | value + toggle |
 | Final portability check | `node scripts/repository-status.mjs --check` (AR only) | value |
-| AGENTS.md blocks | added in Wave 4, and read by `sync-agents.mjs` rather than a skill: every block by default; `none` here, which has no flow skills; `shared-skills` alone for CH until Wave 5 | value |
+| AGENTS.md blocks | added in Wave 4, and read by `sync-agents.mjs` rather than a skill: every block by default; `none` here; `shared-skills` alone for CH until Wave 5 | value |
 
 ### `docs/agents/issue-tracker.md` — exists; extend
 
