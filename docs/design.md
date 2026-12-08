@@ -545,6 +545,11 @@ per-project install and the shared scripts are recorded under Architecture.
    document's drift only as an issue in the private tracker. A PR names it "filed #n", never with
    a closing keyword. `owner-only` drift is a human follow-up instead. A scoped `docs-updater` run
    on its own still only reports.
+   **Amended 2026-12-08 (#167):** **The gate** in `settings/dev-flow.md` accepts that record as
+   filed, so `what-next` routes it to `/implement` instead of `/triage`: an issue labelled
+   `documentation` whose body has all three of `## What's wrong`, `## What's needed` and
+   `## Done when`. Labelling records `needs-triage`, which costs a triage pass that restates the
+   body, and special-casing docs-only issues in `what-next` were both rejected.
 6. **License: MIT**, at the root. `skills/handoff/LICENSE` keeps Matt Pocock's MIT notice (and
    `lets-go`'s too, if it also derives from his work), because a skill folder installs alone.
 7. **Layout:** skills in `skills/<name>/`; catalog in `settings/` with
