@@ -654,11 +654,11 @@ per-project install and the shared scripts are recorded under Architecture.
       `consumer-sync` environment, which only `main` can deploy to, so a workflow on another branch
       cannot read it. The consumers still keep the key as a repository secret (Decision 9); moving
       it there too is #134.
-      **Amended 2026-12-08 (#182):** since Decision 15, `consumer-sync.mjs` runs two steps before
-      the install commands: it removes each skill retired here that the consumer's lock still
-      holds (`RETIRED_SKILLS`), and moves each renamed settings file to its new path unless the
-      new file exists (`RENAMED_SETTINGS`). Decision 15 and `README.md`'s "Install, and later
-      update" record them.
+      **Amended 2026-12-08 (#182):** since Decision 15 (2026-11-23), `consumer-sync.mjs` runs two
+      steps before the install commands: it removes each skill retired here that the consumer's
+      lock still holds from here (`RETIRED_SKILLS`), and moves each renamed settings file to its
+      new path unless the new file exists (`RENAMED_SETTINGS`). Decision 15 and `README.md`'s
+      "Install, and later update" record them.
     - **Rejected: failing a consumer's CI when it is behind.** Every merge here would turn every
       consumer's open pull requests red, the problem `stamp-on-tag` removed for Dependabot.
 11. **Boards through one script, then `/land`** (settled 2026-11-21). Landing a pull request was
