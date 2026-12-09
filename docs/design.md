@@ -906,7 +906,12 @@ per-project install and the shared scripts are recorded under Architecture.
       and checks their hash, CRLF included. A command that never ran or never finished on its own
       is an `error`, never a red, so it proves nothing. It acts only on a worktree `setup` made
       (its `test-prover-*` folder and manifest), never on another linked worktree, and never
-      writes through a folder linked from the checkout. It never
+      writes through a folder linked from the checkout. A package manager the test command runs
+      can (#166): pnpm reinstalled a linked `node_modules` before `pnpm exec`, pointing the
+      checkout's package links into the worktree. So each run sets
+      `pnpm_config_verify_deps_before_run=false`, and `run`, `edit`, `revert` and `teardown` return
+      `checkoutChanged`, the checkout's package links that point into the scratch folder; a run
+      that leaves any is an `error`. It never
       runs `git checkout --`, `restore`, `stash`, `reset` or `clean`: the guard (Decision 13)
       asks before those on a dirty tree, and in the live checkout they would discard the work
       under proof. It refuses a checkout's main worktree. The `mattpocock/skills` `/implement` and

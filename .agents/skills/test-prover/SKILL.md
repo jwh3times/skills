@@ -175,7 +175,8 @@ Always, even when a step failed. A `teardown` error leaves a folder to remove by
 Its `checkoutChanged` names the checkout's dependency links that pointed into the worktree and
 dangle now. When it is not empty, the checkout was changed after all: the report says so first,
 with the links and the fix, a reinstall in that folder from its lockfile (`pnpm install
---frozen-lockfile`), which the caller runs.
+--frozen-lockfile`, with `--config.confirm-modules-purge=false` where there is no terminal), which
+the caller runs.
 
 ## 8. Report
 

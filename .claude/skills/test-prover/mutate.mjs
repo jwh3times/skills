@@ -504,9 +504,10 @@ export function runShell(command, { cwd, timeoutMs }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const env = { ...process.env, CI: "true", FORCE_COLOR: "0", NO_COLOR: "1", MSYS_NO_PATHCONV: "1" };
-    // pnpm 12's `exec` and `run` reinstall a node_modules they judge stale before running, and in
-    // a worktree every node_modules is: through a linked folder that rewrites the checkout's own
-    // package links to point into the worktree (#166). The npm_config_ form does not reach pnpm 12.
+    // pnpm 12's `exec` reinstalls a node_modules it judges stale before running (its
+    // verify-deps-before-run check), and in a worktree every node_modules is: through a linked
+    // folder that rewrites the checkout's own package links to point into the worktree (#166).
+    // The npm_config_ form does not reach pnpm 12.
     env.pnpm_config_verify_deps_before_run = "false";
     // Set when this script itself runs under `node --test`; a child that inherits it reports to that
     // runner in its binary protocol instead of printing its results.

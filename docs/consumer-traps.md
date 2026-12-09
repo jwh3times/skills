@@ -89,6 +89,14 @@ behavior, so it holds for every new consumer.
 - **`gh pr merge --delete-branch`** removes a local worktree checked out on the merged branch.
   Unlink any junction inside that worktree first. On Windows, a junction to another checkout's
   `node_modules` would otherwise leave that folder exposed to whatever deletes the rest.
+- **pnpm through a linked `node_modules`.** Found by `test-prover` (#166): before `pnpm exec`
+  runs, pnpm 12 reinstalls a `node_modules` it judges stale (pnpm 10 did not), and in a
+  worktree whose `node_modules` links to another checkout's, that reinstall points the other
+  checkout's package links into the worktree. They dangle once the worktree is removed, and
+  `git status` shows nothing. Call the runner by its path (`node node_modules/vitest/vitest.mjs`),
+  or set `pnpm_config_verify_deps_before_run=false` as `skills/test-prover/mutate.mjs` does (the
+  `npm_config_` form does not reach pnpm 12). To recover, run `pnpm install --frozen-lockfile` in
+  the damaged checkout, with `--config.confirm-modules-purge=false` where there is no terminal.
 - **A sync pull request takes no commits.** The Consumers workflow rewrites a consumer's
   `chore/take-skills` branch from that consumer's `main` whenever a run has something to sync,
   with `git push --force`, and the PR body says to push nothing to it. A commit pushed there is
