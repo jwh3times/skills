@@ -11,8 +11,8 @@
   check scripts, or a publishing rule changes; a consumer is added.
 - `docs/consumer-traps.md` — traps that hold across several consumers (setting up a consumer's
   CodeQL, required checks, ruleset and Dependabot, deployers and the stamp commit, `workflow_run`,
-  rehearsals, sync pull requests, Windows CI paths, merges from subagents, cloud routines, Codex
-  agents' sandbox).
+  rehearsals, sync pull requests, pnpm through a linked `node_modules`, Windows CI paths, merges
+  from subagents, cloud routines, Codex agents' sandbox).
   **When:** a trap found anywhere, this repository included, holds for more than one consumer, or
   one turns out to belong to a single repository.
 - `docs/routines/dependabot-review.md` — the scheduled Dependabot review routine's prompt.
