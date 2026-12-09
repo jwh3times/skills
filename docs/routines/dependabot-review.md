@@ -6,6 +6,24 @@ Decision 12 in `docs/design.md`: one review, sourced from each repository, and n
 its own. The routine holds the live copy, so change it there and here together. Everything below
 the line is the prompt, verbatim.
 
+The routine runs in the `Default` cloud environment, which is configured on claude.ai (the
+routine's editor, **Cloud environment**), not in this repository. Its setup script pre-installs,
+into the environment's nvm, every Node version the reviewed repositories pin in `.nvmrc`. The
+environment snapshots its filesystem after setup and reuses it, so the prompt's `nvm install`
+finds the version already there instead of downloading it on every run (#93). When a reviewed
+repository moves its `.nvmrc` to a version not in the list, add it there and here together. The
+script, verbatim:
+
+```bash
+#!/bin/bash
+# Pre-install the Node versions the Dependabot review's repositories pin in .nvmrc (jwh3times/skills#93).
+export NVM_DIR=/opt/nvm
+[ -s "$NVM_DIR/nvm.sh" ] || exit 0
+. "$NVM_DIR/nvm.sh"
+for v in 26 26.4.0 26.14.0; do nvm install "$v" || echo "nvm install $v failed"; done
+exit 0
+```
+
 ---
 
 You are the scheduled Dependabot review for the repositories below (owner jwh3times). In each one you follow that repository's own installed skill, `.agents/skills/dependabot/SKILL.md`, as "the scheduled review": you review its open Dependabot pull requests and post at most one verdict comment on each. Everything about how to review, and everything about each repository, comes from that repository's checkout: the skill body, and its `docs/agents/dependabot.md`. Never carry a fact from one repository into another.
@@ -21,6 +39,7 @@ holland-vip, caitlyn-holland-vip, magic-agenda, valleys-at-ashebrook-hoa, LeaseB
 - Before each repository: `gh api repos/jwh3times/<repo> --jq .permissions.push`. Not `true`: review it anyway, post nothing, and list it as NO WRITE ACCESS.
 - A repository whose checkout has no `.agents/skills/dependabot/SKILL.md` yet: list it as NOT INSTALLED and post nothing there.
 - Use the session's clone of each repository (look in the current directory and its parent); with none, `git clone https://github.com/jwh3times/<repo> /tmp/dependabot-review/<repo>`. Make sure the clone is on `main`'s latest commit (`git fetch origin main && git checkout --detach origin/main`), so the skill and settings you read are the current ones, and run every command for a repository inside its own clone.
+- Node: the default `node` here is v22 and there is no `~/.nvm`; nvm is installed at `/opt/nvm`, outside `PATH`. Each Bash call is a fresh shell, so every command that needs a repository's pinned Node starts with `export NVM_DIR=/opt/nvm && . "$NVM_DIR/nvm.sh"` (if that file is missing, find `nvm.sh` under `/opt/nvm`), then runs the toolchain step the repository's `Resolution` names (for a `.nvmrc`, `nvm install "$(cat .nvmrc)" && nvm use "$(cat .nvmrc)"`), `node --version`, and the `Resolution` commands, all in that same call. Never decide a version is unavailable from `node --version` or a directory listing: only a failed `nvm install` is a reason not to reproduce the install, and then the verdict and the summary quote nvm's error.
 - If `gh` itself is missing from the container, use the GitHub MCP tools for the same reads and the one comment, and say so in the summary.
 
 ## How to run
