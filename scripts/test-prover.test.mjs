@@ -666,6 +666,62 @@ test("a path through a linked dependency folder is refused, so the checkout's co
   assert.equal(readFileSync(path.join(repo, "node_modules", "dep", "index.js"), "utf8"), "module.exports = 1;\n");
 });
 
+// What pnpm 12's `exec` did in a worktree (#166): it reinstalled the linked node_modules from the
+// worktree, so the checkout's package links now point into the scratch worktree.
+const RELINK = [
+  'import { rmdirSync, symlinkSync, unlinkSync } from "node:fs";',
+  'import path from "node:path";',
+  'for (const name of ["dep", "@scope/pkg"]) {',
+  '  const at = path.join("node_modules", name);',
+  '  if (process.platform === "win32") rmdirSync(at);',
+  "  else unlinkSync(at);",
+  '  symlinkSync(path.resolve("node_modules", ".pnpm", name), at, process.platform === "win32" ? "junction" : "dir");',
+  "}",
+  "",
+].join("\n");
+
+function pnpmLayout(repo) {
+  for (const name of ["dep", "@scope/pkg"]) {
+    const store = path.join(repo, "node_modules", ".pnpm", name);
+    mkdirSync(store, { recursive: true });
+    writeFileSync(path.join(store, "index.js"), "module.exports = 1;\n");
+    const at = path.join(repo, "node_modules", name);
+    mkdirSync(path.dirname(at), { recursive: true });
+    // pnpm writes junctions with absolute targets on Windows, and relative links elsewhere.
+    if (process.platform === "win32") symlinkSync(store, at, "junction");
+    else symlinkSync(path.relative(path.dirname(at), store), at, "dir");
+  }
+  writeFileSync(path.join(repo, ".gitignore"), "node_modules/\n");
+  git(repo, "add", ".gitignore");
+  git(repo, "commit", "-q", "-m", "ignore");
+}
+
+test("a run that relinks the checkout's packages into the worktree is an error that names them", async (t) => {
+  const repo = fixtureRepo(t);
+  pnpmLayout(repo);
+  writeFileSync(path.join(repo, "relink.mjs"), RELINK);
+  const made = await main(["setup", "--repo", repo, "--link", "node_modules"]);
+  t.after(() => main(["teardown", "--root", made.root]).catch(() => {}));
+
+  const clean = await main(["run", "--root", made.root, "--command", "node touch.mjs"]);
+  assert.deepEqual(clean.checkoutChanged, [], "the checkout's own links point into the checkout");
+  assert.equal(clean.outcome, "green");
+
+  const relinked = await main(["run", "--root", made.root, "--command", "node relink.mjs"]);
+  assert.deepEqual(relinked.checkoutChanged, ["node_modules/@scope/pkg", "node_modules/dep"]);
+  assert.equal(relinked.outcome, "error", "the exit was 0, but the run changed the checkout");
+
+  const removed = await main(["teardown", "--root", made.root]);
+  assert.deepEqual(removed.checkoutChanged, ["node_modules/@scope/pkg", "node_modules/dep"]);
+});
+
+test("a run tells pnpm not to install before it runs, so a linked node_modules is not reinstalled", async (t) => {
+  const repo = fixtureRepo(t);
+  const { root } = await scratch(t, repo);
+  const ran = await main(["run", "--root", root, "--command", 'printf "%s\\n" "verify=$pnpm_config_verify_deps_before_run"']);
+  assert.ok(ran.tail.includes("verify=false"), ran.tail.join("\n"));
+});
+
 test("the helper never runs git checkout, restore, stash, reset or clean", () => {
   const source = readFileSync(helperPath, "utf8");
   for (const word of ["checkout", "restore", "stash", "reset", "clean"]) {
