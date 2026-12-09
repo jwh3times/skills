@@ -317,6 +317,22 @@ test("the file is restored when the command fails or times out", async (t) => {
   assert.ok(bytes(root, "guard.mjs").equals(before));
 });
 
+test("--cwd . runs the command from the worktree's top, as a root-level suite's folder", async (t) => {
+  const repo = fixtureRepo(t);
+  const { root } = await scratch(t, repo);
+  const before = bytes(root, "guard.mjs");
+  for (const cwd of [".", root]) {
+    rmSync(path.join(root, "ran.txt"), { force: true });
+    const ran = await main(["run", "--root", root, "--cwd", cwd, "--command", "node touch.mjs"]);
+    assert.equal(ran.exitCode, 0, `--cwd ${cwd}: ${JSON.stringify(ran)}`);
+    assert.ok(existsSync(path.join(root, "ran.txt")), `--cwd ${cwd} ran at the worktree's top`);
+  }
+  const edited = await main(["edit", "--root", root, "--file", "guard.mjs", "--search", "n < 10", "--replace", "n < 11", "--cwd", ".", "--command", "node --test guard.test.mjs"]);
+  assert.equal(edited.outcome, "red");
+  assert.ok(bytes(root, "guard.mjs").equals(before));
+  await assert.rejects(main(["run", "--root", root, "--cwd", ".git", "--command", "node touch.mjs"]), /inside \.git/);
+});
+
 test("a run that never finished on its own is an error, not red", () => {
   assert.equal(classify({ exitCode: null, signal: "SIGKILL", timedOut: false, zeroMatch: null, testCount: null }), "error");
   assert.equal(classify({ exitCode: null, signal: null, timedOut: false, zeroMatch: null, testCount: null }), "error");
