@@ -10,9 +10,10 @@ The routine runs in the `Default` cloud environment, which is configured on clau
 routine's editor, **Cloud environment**), not in this repository. Its setup script pre-installs,
 into the environment's nvm, every Node version the reviewed repositories pin in `.nvmrc`. The
 environment snapshots its filesystem after setup and reuses it, so the prompt's `nvm install`
-finds the version already there instead of downloading it on every run (#93). When a reviewed
-repository moves its `.nvmrc` to a version not in the list, add it there and here together. The
-script, verbatim:
+finds the version already there instead of downloading it on every run (#93). A setup that runs
+longer than roughly five minutes is not snapshotted, so keep the list to the pinned versions. When
+a reviewed repository moves its `.nvmrc` to a version not in the list, add it there and here
+together. The script, verbatim:
 
 ```bash
 #!/bin/bash
