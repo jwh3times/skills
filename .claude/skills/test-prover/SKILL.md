@@ -106,9 +106,9 @@ selected nothing, or every test it selected skipped itself (a missing service or
 test as written never runs in that form, which is a finding, and the proof of that test stops
 there. `red` means it fails with the fix in place: report it and go on with the others.
 `error` with an empty `checkoutChanged` means the command never ran or never finished on its own:
-correct the command (and say which `Test commands` entry is wrong), or report the test unproven. A `testCount` of
-`null` means the runner printed no count this script reads: give it `--count`, or name the test as
-unproven for want of a count.
+correct the command (and say which `Test commands` entry is wrong), or report the test unproven.
+A `testCount` of `null` means the runner printed no count this script reads: give it `--count`, or
+name the test as unproven for want of a count.
 
 ## 4. Red without the fix
 
