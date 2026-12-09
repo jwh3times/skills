@@ -331,6 +331,11 @@ test("--cwd . runs the command from the worktree's top, as a root-level suite's 
   assert.equal(edited.outcome, "red");
   assert.ok(bytes(root, "guard.mjs").equals(before));
   await assert.rejects(main(["run", "--root", root, "--cwd", ".git", "--command", "node touch.mjs"]), /inside \.git/);
+  // The top is a folder to run from, never a file to edit.
+  await assert.rejects(
+    main(["edit", "--root", root, "--file", ".", "--search", "x", "--replace", "y", "--command", "node touch.mjs"]),
+    /\. is not inside the worktree/,
+  );
 });
 
 test("a run that never finished on its own is an error, not red", () => {
