@@ -21,6 +21,8 @@ const MERGE = "b".repeat(40);
 const STAMP = "c".repeat(40);
 const OTHER = "d".repeat(40);
 const BASE = "e".repeat(40);
+const TIP = "f".repeat(40);
+const REBASED = "1".repeat(40);
 
 function checkRun(name, { status = "COMPLETED", conclusion = "SUCCESS", required = true, runStatus = null } = {}) {
   return {
@@ -80,9 +82,13 @@ const RULES = [
 
 // A repository held in memory. Each read takes the next of a list of PR states, so a wait can be
 // replayed; the last state repeats.
-function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }, alerts = [], runs = [], history, tags = [], workflowRuns = {}, checkRuns = {}, failures = [], prCommits = [] } = {}) {
+// `onBase` lists the commits on the base branch, as the compare API answers for them, behind its
+// tip `baseTip`; `unknown`, the ones it refuses to compare; `compareFailures`, retryable errors
+// the next compare calls throw.
+function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }, alerts = [], runs = [], history, tags = [], workflowRuns = {}, checkRuns = {}, failures = [], prCommits = [], onBase = [BASE], baseTip = null, unknown = [], compareFailures = [] } = {}) {
   const calls = [];
   let prIndex = 0;
+  const failCompare = [...compareFailures];
   const failNext = [...failures];
   const fail = () => {
     const next = failNext.shift();
@@ -105,7 +111,17 @@ function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }
             closingIssuesReferences: {
               nodes: pr.closing.map((ref) => ({ number: ref.number, state: ref.state, repository: { nameWithOwner: ref.repo } })),
             },
-            commits: { nodes: [{ commit: { oid: pr.headRefOid, statusCheckRollup: { contexts: { nodes: pr.contexts } } } }] },
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: pr.headRefOid,
+                    parents: { nodes: (pr.headParents ?? []).map((oid) => ({ oid })) },
+                    statusCheckRollup: { contexts: { nodes: pr.contexts } },
+                  },
+                },
+              ],
+            },
           },
         },
       };
@@ -134,6 +150,15 @@ function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }
     if (endpoint.includes("/rules/branches/")) return rules;
     if (endpoint.includes("/code-scanning/alerts")) return alerts;
     if (/\/pulls\/\d+\/commits/.test(endpoint)) return prCommits;
+    const compare = /\/compare\/([^.]+)\.\.\.([0-9a-f]{40})\?per_page=1$/.exec(endpoint);
+    if (compare && failCompare.length > 0) {
+      const error = new LandError(failCompare.shift());
+      error.retryable = true;
+      throw error;
+    }
+    if (compare && unknown.includes(compare[2])) throw new LandError("No common ancestor or unknown commit (HTTP 404)");
+    if (compare && compare[2] === baseTip) return { status: "identical" };
+    if (compare) return { status: onBase.includes(compare[2]) ? "behind" : "diverged" };
     if (endpoint.includes("/actions/runs?head_sha=")) return { workflow_runs: runs };
     const workflow = /\/actions\/workflows\/([^/]+)\/runs/.exec(endpoint);
     if (workflow) return { workflow_runs: workflowRuns[decodeURIComponent(workflow[1])] ?? [] };
@@ -219,6 +244,9 @@ test("the verdict reads state, head, conflicts, checks and then GitHub's merge s
   assert.equal(prVerdict(pr({ mergeStateStatus: "BLOCKED" }), none), "blocked");
   assert.equal(prVerdict(pr({ mergeStateStatus: "UNKNOWN" }), none), "pending");
   assert.equal(prVerdict(pr({}), none, HEAD), "ready");
+  assert.equal(prVerdict(pr({}), none, null, { catchUp: false, reason: "not a merge" }), "head-moved");
+  assert.equal(prVerdict(pr({ state: "MERGED" }), none, null, { catchUp: false, reason: "not a merge" }), "merged");
+  assert.equal(prVerdict(pr({}), none, null, { catchUp: true, shape: "merge" }), "ready");
 });
 
 test("the link line names what the PR means to close, and other references are mentions", () => {
@@ -279,7 +307,7 @@ test("a bot's PR skips the mention lookup, and a Dependabot author is flagged", 
 });
 
 const DEPENDABOT_PR = { author: { typename: "Bot", login: "dependabot" }, body: "Bumps x.", closing: [] };
-const prCommit = (sha, login) => ({ sha, author: login ? { login } : null });
+const prCommit = (sha, login, parent = null) => ({ sha, author: login ? { login } : null, parents: parent ? [{ sha: parent }] : [] });
 
 test("a Dependabot PR with a commit by anyone else is one Dependabot no longer manages", () => {
   const repo = fakeRepo({
@@ -369,7 +397,7 @@ test("a new head stops the wait as head-moved", () => {
 test("--moved-from waits past the old head's behind or conflicts until a new head arrives", () => {
   const behind = pullRequest({ mergeStateStatus: "BEHIND" });
   const conflicting = pullRequest({ mergeStateStatus: "DIRTY", mergeable: "CONFLICTING" });
-  const moved = pullRequest({ headRefOid: OTHER });
+  const moved = pullRequest({ headRefOid: OTHER, headParents: [HEAD, BASE] });
   const repo = fakeRepo({ prs: [conflicting, behind, moved] });
   const { result, slept } = runWith(repo, ["pr", "--repo", REPO, "--pr", "7", "--moved-from", HEAD, "--wait", "300"]);
   assert.equal(result.headSha, OTHER);
@@ -387,6 +415,69 @@ test("--moved-from waits past the old head's behind or conflicts until a new hea
 
   assert.throws(() => parseArgs(["pr", "--repo", REPO, "--pr", "7", "--moved-from", HEAD, "--expect-head", HEAD]), /not both/);
   assert.throws(() => parseArgs(["release", "--repo", REPO, "--sha", MERGE, "--workflow", "v.yml", "--moved-from", HEAD]), /only pr/);
+});
+
+const waitMovedFrom = (repo) => runWith(repo, ["pr", "--repo", REPO, "--pr", "7", "--moved-from", HEAD, "--wait", "300"]).result;
+
+test("--moved-from answers head-moved for a new head that is not a merge of the old one", () => {
+  // A bot rebuilt its branch on main and force-pushed it during the wait (GuardianTracker#577).
+  const result = waitMovedFrom(fakeRepo({ prs: [pullRequest({ headRefOid: OTHER, headParents: [BASE] })] }));
+  assert.equal(result.headSha, OTHER);
+  assert.equal(result.verdict, "head-moved");
+  assert.equal(result.newHead.catchUp, false);
+  assert.match(result.newHead.reason, /not a merge/);
+});
+
+test("--moved-from answers head-moved for a merge that is not the old head's branch update", () => {
+  const wrongFirst = waitMovedFrom(fakeRepo({ prs: [pullRequest({ headRefOid: OTHER, headParents: [STAMP, BASE] })] }));
+  assert.equal(wrongFirst.verdict, "head-moved");
+  assert.match(wrongFirst.newHead.reason, /first parent/);
+
+  const offBase = waitMovedFrom(fakeRepo({ prs: [pullRequest({ headRefOid: OTHER, headParents: [HEAD, STAMP] })] }));
+  assert.equal(offBase.verdict, "head-moved");
+  assert.match(offBase.newHead.reason, /not on the base branch/);
+
+  const refused = waitMovedFrom(fakeRepo({ prs: [pullRequest({ headRefOid: OTHER, headParents: [HEAD, STAMP] })], unknown: [STAMP] }));
+  assert.equal(refused.verdict, "head-moved");
+  assert.match(refused.newHead.reason, /could not be compared .*HTTP 404/);
+
+  const update = waitMovedFrom(fakeRepo({ prs: [pullRequest({ headRefOid: OTHER, headParents: [HEAD, BASE] })] }));
+  assert.equal(update.verdict, "ready");
+  assert.deepEqual(update.newHead, { catchUp: true, shape: "merge" });
+
+  // `gh pr update-branch` merges the base branch's tip, which the compare API calls identical.
+  const tipMerge = pullRequest({ headRefOid: OTHER, headParents: [HEAD, TIP] });
+  const tip = waitMovedFrom(fakeRepo({ prs: [tipMerge], onBase: [], baseTip: TIP }));
+  assert.equal(tip.verdict, "ready");
+  assert.deepEqual(tip.newHead, { catchUp: true, shape: "merge" });
+
+  // A compare GitHub fails to answer is retried on the next poll, not taken as off the branch.
+  const retried = waitMovedFrom(fakeRepo({ prs: [tipMerge], onBase: [], baseTip: TIP, compareFailures: ["HTTP 502 Bad Gateway"] }));
+  assert.equal(retried.verdict, "ready");
+  assert.deepEqual(retried.newHead, { catchUp: true, shape: "merge" });
+  assert.match(retried.recoveredFrom, /502/);
+});
+
+test("--moved-from takes a Dependabot rebase of a PR Dependabot manages as the catch-up's own", () => {
+  const rebased = pullRequest({ ...DEPENDABOT_PR, headRefOid: OTHER, headParents: [BASE] });
+  const result = waitMovedFrom(fakeRepo({ prs: [rebased], prCommits: [prCommit(OTHER, "dependabot[bot]", BASE)] }));
+  assert.equal(result.verdict, "ready");
+  assert.deepEqual(result.newHead, { catchUp: true, shape: "dependabot-rebase" });
+
+  const offBase = waitMovedFrom(fakeRepo({ prs: [rebased], prCommits: [prCommit(OTHER, "dependabot[bot]", STAMP)] }));
+  assert.equal(offBase.verdict, "head-moved");
+  assert.match(offBase.newHead.reason, /base branch/);
+
+  const pushed = pullRequest({ ...DEPENDABOT_PR, headRefOid: OTHER, headParents: [HEAD] });
+  const fix = waitMovedFrom(fakeRepo({ prs: [pushed], prCommits: [prCommit(HEAD, "dependabot[bot]", BASE), prCommit(OTHER, "someone", HEAD)] }));
+  assert.equal(fix.verdict, "head-moved");
+  assert.equal(fix.newHead.catchUp, false);
+
+  // A rebase of two commits sits on the base branch through its oldest; the newest sits on that.
+  const twoCommits = [prCommit(REBASED, "dependabot[bot]", BASE), prCommit(OTHER, "dependabot[bot]", REBASED)];
+  const pair = waitMovedFrom(fakeRepo({ prs: [pullRequest({ ...DEPENDABOT_PR, headRefOid: OTHER, headParents: [REBASED] })], prCommits: twoCommits }));
+  assert.equal(pair.verdict, "ready");
+  assert.deepEqual(pair.newHead, { catchUp: true, shape: "dependabot-rebase" });
 });
 
 test("after a merge, a wait polls until GitHub closes the issues the PR closes", () => {

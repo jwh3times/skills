@@ -725,6 +725,14 @@ per-project install and the shared scripts are recorded under Architecture.
       waiting for a head that will not move. For a PR someone pushed a fix to, the offer on a
       conflict is `@dependabot recreate` and the fix pushed again. No test covers the routing:
       it is the skill's prose, and the behavior it rests on is GitHub's.
+    - **A catch-up's new head is judged by its shape** (2026-12-10, #156). `--moved-from` took any
+      new head as the catch-up's own, so a bot's force-push during the wait (GuardianTracker#577)
+      would have merged under the approval of the old head. `pr` now accepts the new head only
+      as a merge whose first parent is the old head and second a commit on the base branch, or,
+      on a PR whose commits are all Dependabot's, a rebase onto a commit on the base branch; any
+      other answers `head-moved` with `newHead.reason`. "On the base branch" is the compare API's
+      `behind` or `identical` for `<base>...<sha>`, checked against this repository on
+      2026-12-10.
 
 12. **One Dependabot review, sourced from each repository, and nothing merges on its own**
     (settled 2026-11-22). A scheduled "Dependabot PR reviewer" routine reviewed every repository's
