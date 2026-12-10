@@ -15,9 +15,10 @@
   from subagents, cloud routines, Codex agents' sandbox).
   **When:** a trap found anywhere, this repository included, holds for more than one consumer, or
   one turns out to belong to a single repository.
-- `docs/routines/dependabot-review.md` — the scheduled Dependabot review routine's prompt.
-  **When:** the routine's prompt changes on claude.ai, or the `dependabot` skill changes what the
-  routine must say.
+- `docs/routines/dependabot-review.md` — the scheduled Dependabot review routine's prompt, and the
+  setup script of the cloud environment it runs in. **When:** the routine's prompt or its cloud
+  environment changes on claude.ai, a reviewed repository's `.nvmrc` pin changes, or the
+  `dependabot` skill changes what the routine must say.
 - `skills/*/SKILL.md` — each skill's contract with the skills that call it (what one passes in, what
   the other returns or owes). **When:** a skill changes what it takes from or hands to another
   skill.
