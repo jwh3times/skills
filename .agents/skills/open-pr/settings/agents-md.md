@@ -64,9 +64,9 @@ A fix goes upstream, and what they need to know about this repository goes in th
 under `docs/agents/`, which each skill that needs them proposes on first run.
 
 The other shared skills come from one `mattpocock/skills` snapshot, pinned by commit: v1.3.2 plus
-unreleased upstream commits up to `793bb190af`, not a release. It is the same in every repository,
-and its skills are never edited here either: what they need to know goes in this
-file or `docs/agents/`. Moving to a newer snapshot is a change in `jwh3times/skills`. Keep
+the unreleased upstream commits up to `793bb190af`. It is the same in every repository, and its
+skills are never edited here either: what they need to know goes in this file or `docs/agents/`.
+Moving to a newer snapshot is a change in `jwh3times/skills`. Keep
 `.agents/skills/` out of every formatter: `scripts/check-skills.mjs` fails when an installed copy
 differs from `skills-lock.json`, or the lock from these commands.
 
