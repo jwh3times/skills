@@ -1189,8 +1189,9 @@ waves, each a PR here or a refresh of the consumers:
     `settings/agents-md.md` holds the text and installs with `ship`; a repository's `AGENTS.md`
     carries the markers under whichever heading fits, and `--check` fails on drift. This needs no new
     script or CI job: all ten already run the check. The `AGENTS.md blocks` setting says which blocks
-    a repository takes; this repository takes none, since it has no flow skills. (Amended by #200,
-    2026-12-10: it has run the flow since 2026-11-26 and takes `development-flow` alone.)
+    a repository takes; this repository takes none, since it has no flow skills.
+    **Amended 2026-12-10 (#200):** it has run the flow since 2026-11-26 and takes
+    `development-flow` alone.
   - **The flow is a shared default, and each file shrinks to what differs.** `docs/agents/dev-flow.md`
     keeps `Docs and agent config` and `Branch types` when they go beyond the defaults, plus anything
     the repository adds to the flow (GT's board drafts, for one). `Issue link` now defaults from it.
