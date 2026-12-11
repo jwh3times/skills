@@ -376,14 +376,14 @@ test("guard.md parses its three headings, continuations and none; other headings
 // and `/usr/local/bin/cst git` list the same wrapper as `cst git` (skills#169).
 test("a Git wrapper's first word is a program name: .exe and a path name the same wrapper", () => {
   const prefixes = ["cst.exe git", "/usr/local/bin/cst git"];
-  const listed = (...list) => `## Git wrappers\n\n${list.map((p) => `- \`${p}\` — runs Git.\n`).join("")}`;
-  assert.deepEqual(parseGuardSettings(listed(...prefixes)).wrappers.map((w) => w.words), [
+  const wrappersMd = (...list) => `## Git wrappers\n\n${list.map((p) => `- \`${p}\` — runs Git.\n`).join("")}`;
+  assert.deepEqual(parseGuardSettings(wrappersMd(...prefixes)).wrappers.map((w) => w.words), [
     ["cst", "git"],
     ["cst", "git"],
   ]);
-  // Listed so, the wrapper still meets a command spelled `cst git`.
+  // Listed either way, the wrapper still meets a command spelled `cst git`.
   for (const prefix of prefixes) {
-    const files = { "/repo/docs/agents/guard.md": listed(prefix) };
+    const files = { "/repo/docs/agents/guard.md": wrappersMd(prefix) };
     assert.deepEqual(rules(bash("cst git push --force origin feat/x", { files, git: DIRTY })), ["D5"], prefix);
   }
 });
