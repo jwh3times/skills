@@ -15,6 +15,11 @@
 // API (`GH_TOKEN` or `GITHUB_TOKEN` when set), and compared by git object id: a skill by its folder's
 // tree, a script by its blob. The lock's `commit` field moves on every install, so it is never
 // compared; only content is.
+//
+// It also reads the `.nvmrc` of each repository the Dependabot review routine reviews, and reports
+// a pinned Node version the routine's setup script does not install (both listed in
+// `docs/routines/dependabot-review.md`). That keeps the drift issue open, but is never a consumer
+// item: no sync pull request can fix it. `--check` exits 1 on either kind of drift.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -26,6 +31,7 @@ const defaultRoot = path.resolve(path.dirname(scriptPath), "..");
 
 export const OWN_SOURCE = "jwh3times/skills";
 export const BLOCK_FILE = "settings/agents-md.md";
+export const ROUTINE_FILE = "docs/routines/dependabot-review.md";
 // Every consumer carries these; the optional ones only where its release scheme uses them.
 export const ALWAYS_SCRIPTS = ["sync-agents", "lint-agent-neutrality", "check-docs", "check-skills", "guard"];
 export const OPTIONAL_SCRIPTS = ["sync-main", "next-version", "check-changelog", "stamp-changelog"];
@@ -45,6 +51,27 @@ export function parseInstallCommands(text) {
     commands.push({ source, ref, skills, args });
   }
   return commands;
+}
+
+// The Node versions the Dependabot review routine's setup script installs (its `for v in …; do nvm
+// install` loop) and the repositories it reviews (the names under `## Repositories`), from the
+// routine's document. Either one missing is an error, so a reworded document never reads as an
+// empty list that every pin would miss, or that would check nothing.
+export function parseRoutine(text) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const loop = /^[ \t]*for v in ([^;\n]+);[ \t]*do[ \t]+nvm install\b/m.exec(normalized);
+  const versions = loop ? loop[1].trim().split(/\s+/) : [];
+  if (versions.length === 0) throw new Error(`${ROUTINE_FILE} has no setup script \`for v in …; do nvm install\` loop.`);
+  const list = /^## Repositories[ \t]*\n+([^#\n][^\n]*)/m.exec(normalized);
+  const repos = list
+    ? list[1]
+        .replace(/\.\s*$/, "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : [];
+  if (repos.length === 0) throw new Error(`${ROUTINE_FILE} has no names under its \`## Repositories\` heading.`);
+  return { versions, repos };
 }
 
 export function scriptFiles() {
@@ -124,11 +151,11 @@ export function versionDate(root, relPath, id, git = runGit) {
   return null;
 }
 
-// Reads a consumer's installed skills, scripts and lock from its main branch. A 404 on a path means
-// the path is absent; a 404 on the repository itself (deleted, or private to this token) is an
-// error, so an unreadable consumer is not reported as missing everything. A renamed repository
-// answers with a redirect, which fetch follows.
-export async function fetchConsumer(repo, { token, fetchImpl = globalThis.fetch } = {}) {
+// Opens a repository for reading files from its main branch. A 404 on a path means the path is
+// absent; a 404 on the repository itself (deleted, or private to this token) is an error, so an
+// unreadable repository is not reported as missing everything. A renamed repository answers with a
+// redirect, which fetch follows.
+async function openRepository(repo, { token, fetchImpl = globalThis.fetch } = {}) {
   const request = (url, raw = false) => {
     const headers = {
       Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
@@ -141,12 +168,17 @@ export async function fetchConsumer(repo, { token, fetchImpl = globalThis.fetch 
   const repository = await request(`https://api.github.com/repos/${repo}`);
   if (repository.status === 404) throw new Error(`GET ${repo}: repository not found or not readable (HTTP 404)`);
   if (!repository.ok) throw new Error(`GET ${repo}: HTTP ${repository.status}`);
-  const get = async (rel, raw = false) => {
+  return async (rel, raw = false) => {
     const response = await request(`https://api.github.com/repos/${repo}/contents/${rel}?ref=main`, raw);
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`GET ${repo}/${rel}: HTTP ${response.status}`);
     return raw ? response.text() : response.json();
   };
+}
+
+// Reads a consumer's installed skills, scripts and lock from its main branch.
+export async function fetchConsumer(repo, options = {}) {
+  const get = await openRepository(repo, options);
   const ids = (entries, type) =>
     Object.fromEntries((Array.isArray(entries) ? entries : []).filter((e) => e.type === type).map((e) => [e.name, e.sha]));
   const [skillDirs, scriptEntries, lockText] = await Promise.all([
@@ -157,6 +189,36 @@ export async function fetchConsumer(repo, { token, fetchImpl = globalThis.fetch 
   return { skills: ids(skillDirs, "dir"), scripts: ids(scriptEntries, "file"), lock: lockText ? JSON.parse(lockText) : null };
 }
 
+// The Node version a repository's `.nvmrc` pins on main: its first line, trimmed, without a leading
+// `v` before a digit (nvm reads `v26.4.0` as `26.4.0`); null when it has no `.nvmrc`.
+export async function fetchNodePin(repo, options = {}) {
+  const get = await openRepository(repo, options);
+  const text = await get(".nvmrc", true);
+  if (text === null) return null;
+  return text.split(/\r?\n/)[0].trim().replace(/^v(?=\d)/, "");
+}
+
+// Each repository the Dependabot review routine reviews whose `.nvmrc` pins a version its setup
+// script does not install (#214), and each whose pin could not be read. Without this, a consumer
+// that moves its pin makes every scheduled review download that version again, silently.
+export async function checkNodePins(root = defaultRoot, options = {}) {
+  const { versions, repos } = parseRoutine(readFileSync(path.join(root, ROUTINE_FILE), "utf8"));
+  // The routine's list holds bare names: its prompt reviews them all under this repository's owner.
+  const owner = OWN_SOURCE.split("/")[0];
+  const missing = [];
+  const unreadable = [];
+  for (const name of repos) {
+    const repo = `${owner}/${name}`;
+    try {
+      const pin = await fetchNodePin(repo, options);
+      if (pin !== null && !versions.includes(pin)) missing.push({ repo, pin });
+    } catch (error) {
+      unreadable.push({ repo, error: error.message });
+    }
+  }
+  return { versions, missing, unreadable };
+}
+
 function describe(item, dateOf) {
   const name = item.kind === "snapshot" ? `${item.name} snapshot` : `\`${item.name}\``;
   if (item.state === "missing") return `${name} (missing)`;
@@ -165,14 +227,15 @@ function describe(item, dateOf) {
   return date ? `${name} (has the ${date} version)` : `${name} (differs from every recent version)`;
 }
 
-export function renderMarkdown({ head, results }, dateOf = () => null) {
+export function renderMarkdown({ head, results, nodePins }, dateOf = () => null) {
   const behind = results.filter((r) => r.items?.length > 0);
   const failed = results.filter((r) => r.error);
   const current = results.filter((r) => !r.error && r.items.length === 0);
   const lines = [
     `Consumers behind \`${OWN_SOURCE}\` at ${head ? head.slice(0, 7) : "HEAD"}. The Consumers workflow`,
     "rewrites this report after every push to `main` and daily, and closes the issue once every",
-    "consumer was read and is current.",
+    "consumer was read and is current, and the Dependabot review routine's setup script installs",
+    "every Node version its repositories pin in `.nvmrc`.",
     "",
   ];
   if (behind.length > 0) {
@@ -194,6 +257,26 @@ export function renderMarkdown({ head, results }, dateOf = () => null) {
     for (const r of failed) lines.push(`- ${r.repo}: ${r.error}`);
   }
   if (current.length > 0) lines.push("", `Current: ${current.map((r) => r.repo).join(", ")}.`);
+  const pins = nodePins ?? { versions: [], missing: [], unreadable: [] };
+  if (pins.missing.length > 0 || pins.unreadable.length > 0) {
+    lines.push(
+      "",
+      `Node pins: the Dependabot review routine's setup script installs ${pins.versions.join(", ")}.`,
+    );
+    if (pins.missing.length > 0) {
+      lines.push("Each version below makes every scheduled review download it again (#93):", "");
+      for (const { repo, pin } of pins.missing) lines.push(pin ? `- ${repo} pins \`${pin}\`` : `- ${repo} has an empty \`.nvmrc\``);
+      lines.push(
+        "",
+        "Add each version to the setup script on claude.ai and in `docs/routines/dependabot-review.md`",
+        "together.",
+      );
+    }
+    if (pins.unreadable.length > 0) {
+      lines.push("", "Could not read the `.nvmrc` of:", "");
+      for (const { repo, error } of pins.unreadable) lines.push(`- ${repo}: ${error}`);
+    }
+  }
   return `${lines.join("\n")}\n`;
 }
 
@@ -212,7 +295,16 @@ export async function checkConsumers(root = defaultRoot, { token, fetchImpl, git
   const syncTargets = results
     .filter((r) => r.sync && r.items?.length > 0)
     .map((r) => ({ repo: r.repo, name: r.repo.split("/")[1] }));
-  return { head: upstream.head, results, syncTargets };
+  const nodePins = await checkNodePins(root, { token, fetchImpl });
+  return { head: upstream.head, results, syncTargets, nodePins };
+}
+
+// What keeps the drift issue open: each consumer behind or unreadable, and each Node pin the
+// routine's setup script lacks or that could not be read. The Consumers workflow reads it from the
+// JSON report as `drift`, and `--check` fails on it.
+export function driftCount({ results, nodePins }) {
+  const consumers = results.filter((r) => r.error || r.items?.length > 0).length;
+  return consumers + (nodePins?.missing.length ?? 0) + (nodePins?.unreadable.length ?? 0);
 }
 
 async function main(argv) {
@@ -228,12 +320,13 @@ async function main(argv) {
     return versionDate(root, item.kind === "skill" ? `skills/${item.name}` : `scripts/${item.name}`, item.have);
   };
   const markdown = renderMarkdown(report, dateOf);
-  if (option("--json")) writeFileSync(option("--json"), `${JSON.stringify(report, null, 2)}\n`);
+  const drift = driftCount(report);
+  if (option("--json")) writeFileSync(option("--json"), `${JSON.stringify({ ...report, drift }, null, 2)}\n`);
   if (option("--markdown")) writeFileSync(option("--markdown"), markdown);
   else process.stdout.write(markdown);
   for (const r of report.results.filter((x) => x.error)) console.error(`::warning::${r.repo}: ${r.error}`);
-  const behind = report.results.some((r) => r.error || r.items.length > 0);
-  if (argv.includes("--check") && behind) process.exitCode = 1;
+  for (const u of report.nodePins.unreadable) console.error(`::warning::${u.repo}: ${u.error}`);
+  if (argv.includes("--check") && drift > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {

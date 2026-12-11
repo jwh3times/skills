@@ -9,8 +9,9 @@ Repositories list in `docs/routines/dependabot-review.md` and, on claude.ai, the
 prompt and sources; this repository is on that list too, for its GitHub Actions. When the new
 consumer's `.nvmrc` pins a Node version missing from the routine's cloud environment setup script,
 that version joins the script's list, on claude.ai and in `docs/routines/dependabot-review.md`.
-`docs/design.md` is the architecture; read it before changing how a skill is structured,
-configured, or installed.
+An existing repository's moved pin shows up on the `consumer-drift` issue, which
+`scripts/consumer-drift.mjs` keeps. `docs/design.md` is the architecture; read it before changing
+how a skill is structured, configured, or installed.
 
 ## Development flow
 
@@ -148,7 +149,8 @@ apexracers is the most maintained baseline.
 
 Every merge here leaves the consumers behind until each takes it. The Consumers workflow
 (`.github/workflows/consumers.yml`) runs `scripts/consumer-drift.mjs` after each push to `main` and
-daily, and keeps the open `consumer-drift` issue listing who is behind on what. For a consumer
+daily, and keeps the open `consumer-drift` issue listing who is behind on what, and any Node pin
+the Dependabot review's setup script lacks (which no sync pull request fixes). For a consumer
 marked `sync: true` in `consumers.json` (those on `Scheme: stamp-on-tag`), it also runs
 `scripts/consumer-sync.mjs` there and opens a `chore/take-skills` pull request through the release
 GitHub App. The others are refreshed by hand the same way: `node scripts/consumer-sync.mjs
