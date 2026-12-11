@@ -2,7 +2,7 @@
 
 ## AGENTS.md blocks
 
-none
+`development-flow`
 
 ## Private companion
 

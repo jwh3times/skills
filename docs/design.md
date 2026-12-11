@@ -154,7 +154,7 @@ step on or off), **step** (selects one of several implementations), **hook** (re
 | Dev stack | status/stop commands and banned commands: `docker compose ps` (AR), `dev.ps1 down`, `reset-db` banned (LB), `supabase stop` (NC), `-v` banned (GT) | value |
 | Generated-config check | command; always (AR, CA, VA) or only when agent/skill sources changed (CH, LB, PG) | value + toggle |
 | Final portability check | `node scripts/repository-status.mjs --check` (AR only) | value |
-| AGENTS.md blocks | added in Wave 4, and read by `sync-agents.mjs` rather than a skill: every block by default; `none` here; `shared-skills` alone for CH until Wave 5 | value |
+| AGENTS.md blocks | added in Wave 4, and read by `sync-agents.mjs` rather than a skill: every block by default; `development-flow` alone here, since `shared-skills` speaks to a repository that installs these skills rather than their source; `shared-skills` alone for CH until Wave 5 | value |
 
 ### `docs/agents/issue-tracker.md` — exists; extend
 
@@ -1189,7 +1189,8 @@ waves, each a PR here or a refresh of the consumers:
     `settings/agents-md.md` holds the text and installs with `ship`; a repository's `AGENTS.md`
     carries the markers under whichever heading fits, and `--check` fails on drift. This needs no new
     script or CI job: all ten already run the check. The `AGENTS.md blocks` setting says which blocks
-    a repository takes; this repository takes none, since it has no flow skills.
+    a repository takes; this repository takes none, since it has no flow skills. (Amended by #200,
+    2026-12-10: it has run the flow since 2026-11-26 and takes `development-flow` alone.)
   - **The flow is a shared default, and each file shrinks to what differs.** `docs/agents/dev-flow.md`
     keeps `Docs and agent config` and `Branch types` when they go beyond the defaults, plus anything
     the repository adds to the flow (GT's board drafts, for one). `Issue link` now defaults from it.
