@@ -8,7 +8,7 @@ the review inline, fan out only on a large diff, or treat the caps as soft.
 ## Why this is out of scope
 
 The sub-agents are there for independence, not for parallelism. The session that runs
-`/code-review` is usually the one that just wrote the code, as `/implement` does before it commits,
+`/code-review` is usually the one that just wrote the code, as `/implement` does once it commits,
 and an agent reviewing its own work is biased toward its own solution. A fresh context sees the
 diff, the standards and the spec without the reasoning that produced the code. Running both axes
 in the main loop gives up exactly that, however small the diff, so "fan out only when the diff is
