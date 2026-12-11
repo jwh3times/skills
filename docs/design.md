@@ -1261,9 +1261,19 @@ waves, each a PR here or a refresh of the consumers:
 
   Decided by the user 2026-11-01:
 
-  - **v1.3.2, pinned by commit** (`d1478fc`). A tag can move, and these skills run with full agent
-    permissions. The commit is in the install command in the `shared-skills` block, so moving every
-    repository is one change here, and `check-skills.mjs` fails each consumer until it re-installs.
+  - **v1.3.2, pinned by commit** (`d1478fc`, since moved; see below). A tag can move, and these
+    skills run with full agent permissions. The commit is in the install command in the
+    `shared-skills` block, so moving every repository is one change here, and `check-skills.mjs`
+    fails each consumer until it re-installs. **Moved 2026-12-11 (#221)** to `793bb190af` (upstream
+    `main`, 2026-12-03): v1.3.2 plus 27 unreleased upstream commits. The user moved it rather
+    than wait for a release, since `code-review` at v1.3.2 diffed `<fixed-point>...HEAD` and saw
+    nothing `/implement` had not yet committed. Now `code-review` diffs
+    `--merge-base <fixed-point>` plus untracked files, and `implement` commits before it reviews,
+    then commits any fixes on top. The same commits give `domain-modeling` a new ADR rule,
+    accepted as the default: a changed decision gets a new ADR that names the old approach under
+    Considered Options, and the old ADR is deleted (ADRs already marked superseded in consumers
+    stay). They also bold glossary terms inside definitions, make `to-tickets`' Parent section
+    optional, and add a GitLab line and a sub-issues frontier query to `setup-matt-pocock-skills`.
   - **The same 23 skills.** `resolving-merge-conflicts` goes: upstream removed it on 2026-09-24 and
     nothing outside the skills names it. `/pr`, `/retro` and `/implement-spec`, which `ask-matt` now
     routes to, stay out: `/pr` can start on its own and overlaps `ship`. The flow block says they are
