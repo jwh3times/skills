@@ -44,9 +44,10 @@
 // worktree, or `--cwd` inside it, with CI=true, colour off and MSYS_NO_PATHCONV=1, and is killed with
 // its whole process tree at the timeout (default 300 seconds). Zero-match signatures and test counts
 // of the common runners are built in: node's test runner, Vitest, Jest, Playwright, dotnet test,
-// pytest, and go test with `-v` (without it, go prints no per-test lines to count). A signature
-// counts only at the start of a line (after any leading marks, `Error:` or `testing: warning:`), or
-// at its end for a bracketed one (`[no test files]`), so one quoted in a failure message does not.
+// pytest, go test with `-v` (without it, go prints no per-test lines to count), cargo test, deno
+// test and Python's unittest. A signature counts only at the start of a line (after any leading
+// marks, `Error:` or `testing: warning:`), or at its end for a bracketed one (`[no test files]`), so
+// one quoted in a failure message does not.
 // `--zero-match` adds a signature, matched the same way in any case, and `--count` a regex whose
 // first group is the number of tests run (write it without backslashes, `tests ([0-9]+)`, since
 // shells mangle them). Every command prints one JSON object, and exits 1 with `{ "error": ... }` on
