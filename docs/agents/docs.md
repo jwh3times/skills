@@ -34,6 +34,9 @@
   which `npm run build` refreshes, and the `mattpocock/skills` snapshot. `frozen`: edit `skills/`,
   and the snapshot only by moving its pin.
 - `docs/agents/*.md` — this repository's own settings. **When:** a setting changes.
+- `.out-of-scope/*.md` — requests rejected in `/triage`, one file per concept, with the reasons and
+  the issues that asked. **When:** a request is rejected, a later issue asks for the same thing, or
+  a rejection is reconsidered.
 - `consumers.json`, `.github/workflows/consumers.yml` — the consumer list (`sync: true` marks a
   consumer that takes sync pull requests) and the Consumers workflow that reads it. **When:** a
   consumer is added or removed, or moves to or from `stamp-on-tag`; the workflow changes what it
