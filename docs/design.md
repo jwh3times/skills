@@ -174,7 +174,9 @@ repository and its private tracker, and in the shared install set. Ranking is th
 existing settings did not state: the boards rank by a `Priority` field (AR, GT, LB, MA, NC, PG,
 TI), manual order (AR, GT, MA), `Rank` (LB) or `Stage` (NC), and CH, HV and VA by none of them. So
 **`Priority order`** names the ranking keys, `none` without a board; ties go to the issue that
-unblocks the most open issues, then the oldest.
+unblocks the most open issues, then the oldest. A priority or rank field only orders work, whatever
+its options are named: one of its values parks or defers an issue only where `Board fields` says so
+(#168, after LB's `P3 - parked` hid its ready low-priority work).
 
 It reached every consumer on 2026-11-12: apexracers#520, caitlyn-holland-vip#274, causet#439
 (landed with `cst merge --compact`), GuardianTracker#497, holland-vip#242, LeaseBook#768,
