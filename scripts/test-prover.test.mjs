@@ -300,7 +300,8 @@ test("the file is restored when the command fails or times out", async (t) => {
   const edit = ["edit", "--root", root, "--file", "guard.mjs", "--search", "n < 10", "--replace", "n < 11"];
   const failed = await main([...edit, "--command", "node fail.mjs"]);
   assert.equal(failed.exitCode, 3);
-  assert.equal(failed.outcome, "red");
+  assert.equal(failed.testCount, null);
+  assert.equal(failed.outcome, "error", "a failing command that printed no test count proves nothing (#203)");
   assert.ok(bytes(root, "guard.mjs").equals(before));
   const started = Date.now();
   const slow = await main([...edit, "--command", "node hang.mjs", "--timeout", "2"]);
@@ -343,6 +344,14 @@ test("a run that never finished on its own is an error, not red", () => {
   assert.equal(classify({ exitCode: null, signal: null, timedOut: false, zeroMatch: null, testCount: null }), "error");
   assert.equal(classify({ exitCode: 127, timedOut: false, zeroMatch: null, testCount: null }), "error", "sh: command not found");
   assert.equal(classify({ exitCode: 9009, timedOut: false, zeroMatch: null, testCount: null }), "error", "cmd: not recognized");
+});
+
+test("a failing run that printed no test count is an error, not red: its runner may never have started", () => {
+  // #166: `pnpm exec` failed before Vitest started, and the run was classed red.
+  const seen = detect("workspace hoist directory is not a real directory\n");
+  assert.equal(seen.zeroMatch, null);
+  assert.equal(seen.testCount, null);
+  assert.equal(classify({ exitCode: 1, timedOut: false, ...seen }), "error");
 });
 
 test("a failing run that counted tests is red, whatever its messages say", () => {

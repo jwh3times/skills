@@ -924,11 +924,12 @@ per-project install and the shared scripts are recorded under Architecture.
       signatures of the common runners (a signature only where a runner prints it, at a line's
       start, and never over a failing run that counted tests), then puts back each file's bytes
       and checks their hash, CRLF included. A command that never ran or never finished on its own
-      is an `error`, never a red, so it proves nothing. It acts only on a worktree `setup` made
-      (its `test-prover-*` folder and manifest), never on another linked worktree, and never
-      writes through a folder linked from the checkout. A package manager the test command runs
-      can (#166): pnpm reinstalled a linked `node_modules` before `pnpm exec`, pointing the
-      checkout's package links into the worktree. So each run sets
+      is an `error`, never a red, so it proves nothing. So is a command that failed and printed
+      no test count, whose runner may never have started (#203). It acts only on a worktree
+      `setup` made (its `test-prover-*` folder and manifest), never on another linked worktree,
+      and never writes through a folder linked from the checkout. A package manager the test
+      command runs can (#166): pnpm reinstalled a linked `node_modules` before `pnpm exec`,
+      pointing the checkout's package links into the worktree. So each run sets
       `pnpm_config_verify_deps_before_run=false`, and `run`, `edit`, `revert` and `teardown` return
       `checkoutChanged`, the checkout's package links that point into the scratch folder; a run
       that leaves any is an `error`. It never

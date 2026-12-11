@@ -32,7 +32,8 @@
 // `--file` back as it was at `--base` (deleting one the base did not have) for the run. Each prints
 // `outcome`: `red` (the tests ran and failed), `green` (they passed), `zero-match` (it ran no tests),
 // `timeout`, or `error` (the command never ran or never finished on its own: it could not start, the
-// shell did not find it, or a signal ended it; or `checkoutChanged` is not empty, as above),
+// shell did not find it, or a signal ended it; or it failed and printed no test count, so its
+// runner may never have started; or `checkoutChanged` is not empty, as above),
 // with the exit code, the test count it read, the shell and the output's last lines. After the run
 // every touched file is put back as it was and read back; a file that does not match is an error. An
 // interrupt (SIGINT, SIGTERM) kills the command's process tree and puts the files back before
@@ -427,13 +428,14 @@ export function detect(output, { zeroMatch = [], count = [] } = {}) {
 }
 
 // A run that never ran its command, or never finished on its own, proves nothing either way: it is
-// an `error`, never a red. A failing run that counted tests is red whatever else its output says.
+// an `error`, never a red. So is a failing run that printed no test count, since its runner may
+// never have started (#203). A failing run that counted tests is red whatever else its output says.
 export function classify({ exitCode, timedOut, zeroMatch, testCount }) {
   if (timedOut) return "timeout";
   if (exitCode === null || exitCode === undefined || NOT_FOUND_EXIT_CODES.has(exitCode)) return "error";
   if (exitCode !== 0 && testCount > 0) return "red";
   if (zeroMatch || testCount === 0) return "zero-match";
-  return exitCode === 0 ? "green" : "red";
+  return exitCode === 0 ? "green" : "error";
 }
 
 function tail(text) {
