@@ -5,8 +5,11 @@ name: Consumers
 # The drift job runs `scripts/consumer-drift.mjs`, which reads each consumer's main through the API
 # and compares its shared skills, canonical scripts and snapshot pin with this checkout. It keeps
 # one open issue labelled `consumer-drift` holding the report, and closes it once every consumer was
-# read and is current: one it could not read keeps the issue open. The consumers are public, so
-# `GITHUB_TOKEN` reads them.
+# read and is current: one it could not read keeps the issue open. The same issue reports each
+# repository the Dependabot review routine reviews whose `.nvmrc` pins a Node version the routine's
+# setup script does not install (#214), and stays open until the script installs it; such a pin
+# never makes a sync target, since the fix is the script's list here and on claude.ai. The
+# consumers are public, so `GITHUB_TOKEN` reads them.
 #
 # The sync job then updates each behind consumer marked `sync: true`: it runs
 # `scripts/consumer-sync.mjs` in a checkout of that consumer's main and pushes the result to the
@@ -64,17 +67,17 @@ jobs:
           node scripts/consumer-drift.mjs --json "$RUNNER_TEMP/drift.json" --markdown "$RUNNER_TEMP/drift.md"
           cat "$RUNNER_TEMP/drift.md" >> "$GITHUB_STEP_SUMMARY"
           echo "targets=$(jq -c .syncTargets "$RUNNER_TEMP/drift.json")" >> "$GITHUB_OUTPUT"
-          echo "behind=$(jq '[.results[] | select(.error or ((.items // []) | length > 0))] | length' "$RUNNER_TEMP/drift.json")" >> "$GITHUB_OUTPUT"
+          echo "drift=$(jq .drift "$RUNNER_TEMP/drift.json")" >> "$GITHUB_OUTPUT"
 
       - name: Update the drift issue
         env:
           GH_TOKEN: ${{ github.token }}
-          BEHIND: ${{ steps.report.outputs.behind }}
+          DRIFT: ${{ steps.report.outputs.drift }}
         run: |
           gh label create consumer-drift --color BFD4F2 \
             --description "A consumer is behind this repository's main" 2>/dev/null || true
           number=$(gh issue list --label consumer-drift --state open --json number --jq '.[0].number // empty')
-          if [ "$BEHIND" -gt 0 ]; then
+          if [ "$DRIFT" -gt 0 ]; then
             if [ -n "$number" ]; then
               gh issue edit "$number" --body-file "$RUNNER_TEMP/drift.md"
             else
@@ -82,7 +85,7 @@ jobs:
                 --body-file "$RUNNER_TEMP/drift.md"
             fi
           elif [ -n "$number" ]; then
-            gh issue comment "$number" --body "Every consumer matches main at ${GITHUB_SHA::7}."
+            gh issue comment "$number" --body "Every consumer matches main at ${GITHUB_SHA::7}, and the Dependabot review's setup script installs every Node version its repositories pin."
             gh issue close "$number"
           fi
 

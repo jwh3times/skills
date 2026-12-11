@@ -26,7 +26,8 @@ layout the same way.
 command, which each consumer takes at its next refresh. By 2026-11-27 every consumer had
 `what-next`, `land`, `dependabot`, `test-prover`, `ci-triage` and `records-audit` (the
 `consumer-drift` report at `e8d3c96`). Which consumers are behind `main`, and on what, is work
-state: the `consumer-drift` issue lists it while any is behind (Decision 10's drift report).
+state: the `consumer-drift` issue lists it while any is behind (Decision 10's drift report), and
+a reviewed repository's Node pin the Dependabot review's setup script lacks (#214).
 
 ## Goal
 
@@ -645,6 +646,12 @@ per-project install and the shared scripts are recorded under Architecture.
       closing would hide the failure. A 404 on the repository itself (deleted, or private to the
       token) is such a failure, where it used to read as a consumer missing everything; a 404 on a
       path inside a readable repository still means that path is absent.
+      **Amended 2026-12-11 (#214):** the report also lists each repository the Dependabot review
+      routine reviews whose `.nvmrc` pins a Node version the routine's setup script does not
+      install, and each whose `.nvmrc` it could not read. Either keeps the issue open, but neither
+      is a consumer item, so neither makes a sync target: the fix is the script's list, not the
+      consumer. The workflow and `--check` both open on the report's `drift` count, which adds the
+      two.
     - **Sync pull requests, where a bot can open one.** For a consumer marked `sync: true` in
       `consumers.json`, the workflow runs `scripts/consumer-sync.mjs` in a checkout of its `main`
       (the install commands, the carried scripts, then `sync-agents`) and force-pushes a bot-owned
@@ -775,6 +782,11 @@ per-project install and the shared scripts are recorded under Architecture.
       snapshot is still downloaded until the snapshot expires, roughly weekly. The script's
       version list must follow the reviewed repositories' `.nvmrc`: a new pin is added there and
       in `docs/routines/dependabot-review.md`, which holds the script.
+      **Amended 2026-12-11 (#214):** a reviewed repository that moves its pin does so in its own
+      repository, which nothing here read, so the drift report now reads the `.nvmrc` of each
+      repository on the routine's Repositories list and reports a version the script's list
+      lacks (Decision 10's drift report). It compares with the copy in
+      `docs/routines/dependabot-review.md`, since CI cannot read the live script on claude.ai.
     - **A low-risk verdict goes stale** (2026-11-23). `verdict.current` is false once a low-risk
       verdict no longer names the PR's versions or the PR's checks have failed since (a new
       `main`, a rerun), so a stale "safe to merge" is neither skipped in triage nor offered for

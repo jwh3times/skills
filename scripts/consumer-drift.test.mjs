@@ -10,8 +10,10 @@ import {
   OWN_SOURCE,
   checkConsumers,
   compareConsumer,
+  driftCount,
   fetchConsumer,
   parseInstallCommands,
+  parseRoutine,
   renderMarkdown,
   upstreamState,
   versionDate,
@@ -202,15 +204,31 @@ test("fetchConsumer reports a 404 on the repository itself as unreadable, not as
   );
 });
 
-test("checkConsumers reports each consumer, keeps going past a failure, and lists sync targets", async () => {
+const ROUTINE = [
+  "```bash",
+  'for v in 26 26.4.0 26.14.0; do nvm install "$v" || echo "nvm install $v failed"; done',
+  "```",
+  "",
+  "## Repositories",
+  "pinned-new, pinned-v, pinned-major, alias, unpinned, refused, gone, covered.",
+  "",
+].join("\n");
+
+// A checkout holding what checkConsumers reads: the shared block, the routine's document and the
+// consumer list. The caller removes it.
+function driftRoot(consumers) {
   const root = mkdtempSync(path.join(tmpdir(), "consumer-drift-"));
+  mkdirSync(path.join(root, "settings"));
+  mkdirSync(path.join(root, "docs", "routines"), { recursive: true });
+  writeFileSync(path.join(root, "settings", "agents-md.md"), BLOCK);
+  writeFileSync(path.join(root, "docs", "routines", "dependabot-review.md"), ROUTINE);
+  writeFileSync(path.join(root, "consumers.json"), JSON.stringify({ consumers }));
+  return root;
+}
+
+test("checkConsumers reports each consumer, keeps going past a failure, and lists sync targets", async () => {
+  const root = driftRoot([{ repo: "o/behind", sync: true }, { repo: "o/broken" }, { repo: "o/manual" }]);
   try {
-    mkdirSync(path.join(root, "settings"));
-    writeFileSync(path.join(root, "settings", "agents-md.md"), BLOCK);
-    writeFileSync(
-      path.join(root, "consumers.json"),
-      JSON.stringify({ consumers: [{ repo: "o/behind", sync: true }, { repo: "o/broken" }, { repo: "o/manual" }] }),
-    );
     const git = (_root, args) => {
       if (args[1] === "HEAD") return "f00ba47";
       const rel = args[1].slice("HEAD:".length);
@@ -297,4 +315,148 @@ test("versionDate finds the upstream commit whose copy a consumer still has", ()
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the routine's document gives the Node versions its setup script installs and the repositories it reviews", () => {
+  const routine = parseRoutine(readFileSync(path.join(repoRoot, "docs", "routines", "dependabot-review.md"), "utf8"));
+  assert.deepEqual(routine.versions, ["26", "26.4.0", "26.14.0"]);
+  // A repository joining the routine's list joins this one too.
+  assert.deepEqual(routine.repos, [
+    "holland-vip",
+    "caitlyn-holland-vip",
+    "magic-agenda",
+    "valleys-at-ashebrook-hoa",
+    "LeaseBook",
+    "apexracers",
+    "GuardianTracker",
+    "Nearcited",
+    "PressGolf",
+    "TirelessInvest",
+    "speed-of-light",
+    "hopover",
+    "RaceEngineerOverlays",
+    "skills",
+  ]);
+});
+
+test("a routine document with no setup loop or no Repositories list is an error, never an empty list", () => {
+  const loop = "```bash\nfor v in 26 26.4.0; do nvm install \"$v\" || echo failed; done\n```\n";
+  const list = "## Repositories\nholland-vip, skills.\n";
+  assert.deepEqual(parseRoutine(`${loop}\n${list}`), { versions: ["26", "26.4.0"], repos: ["holland-vip", "skills"] });
+  assert.throws(() => parseRoutine(list), /setup script/);
+  assert.throws(() => parseRoutine(loop), /Repositories/);
+  assert.throws(() => parseRoutine(`${loop}\n## Repositories\n\n## Next\n`), /Repositories/);
+});
+
+test("checkConsumers reports each reviewed repository's Node pin missing from the setup script, apart from the consumers", async () => {
+  // pinned-new is a current consumer marked for sync whose pin the script lacks: it must stay a
+  // consumer with no items and no sync target.
+  const root = driftRoot([{ repo: "jwh3times/pinned-new", sync: true }]);
+  try {
+    const git = (_root, args) => {
+      if (args[1] === "HEAD") return "f00ba47";
+      return { "HEAD:skills/ship": "tree-ship", "HEAD:skills/handoff": "tree-handoff" }[args[1]] ?? null;
+    };
+    const current = {
+      ".agents/skills": [
+        { name: "ship", type: "dir", sha: "tree-ship" },
+        { name: "handoff", type: "dir", sha: "tree-handoff" },
+      ],
+      "skills-lock.json": JSON.stringify(currentConsumer().lock),
+    };
+    const nvmrc = {
+      "pinned-new": "26.15.0\n",
+      "pinned-v": "v26.4.0\n",
+      "pinned-major": "26\r\n",
+      alias: "lts/*\n",
+      refused: 403,
+      covered: "26.14.0",
+    };
+    const fetchImpl = async (url, options) => {
+      const name = new URL(url).pathname.split("/")[3];
+      if (name === "gone") return { status: 404, ok: false };
+      const routes = nvmrc[name] === undefined ? {} : { ".nvmrc": nvmrc[name] };
+      return fakeFetch(name === "pinned-new" ? { ...current, ...routes } : routes)(url, options);
+    };
+    const report = await checkConsumers(root, { fetchImpl, git });
+    assert.deepEqual(report.nodePins.versions, ["26", "26.4.0", "26.14.0"]);
+    assert.deepEqual(report.nodePins.missing, [
+      { repo: "jwh3times/pinned-new", pin: "26.15.0" },
+      { repo: "jwh3times/alias", pin: "lts/*" },
+    ]);
+    assert.deepEqual(
+      report.nodePins.unreadable.map((u) => u.repo),
+      ["jwh3times/refused", "jwh3times/gone"],
+    );
+    assert.match(report.nodePins.unreadable[0].error, /HTTP 403/);
+    assert.match(report.nodePins.unreadable[1].error, /not found or not readable/);
+    assert.deepEqual(report.results, [{ repo: "jwh3times/pinned-new", sync: true, items: [] }], "a pin is never a consumer item");
+    assert.deepEqual(report.syncTargets, [], "a pin never makes a sync target");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the report names each Node pin the setup script lacks, and how to add it, and says nothing when every pin is covered", () => {
+  const current = [{ repo: "o/c", sync: false, items: [] }];
+  const markdown = renderMarkdown({
+    head: "f00ba47",
+    results: current,
+    nodePins: {
+      versions: ["26", "26.4.0"],
+      missing: [{ repo: "o/a", pin: "26.15.0" }],
+      unreadable: [{ repo: "o/b", error: "GET o/b/.nvmrc: HTTP 403" }],
+    },
+  });
+  const flat = markdown.replace(/\s+/g, " ");
+  assert.match(flat, /- o\/a pins `26\.15\.0`/);
+  assert.match(flat, /- o\/b: GET o\/b\/\.nvmrc: HTTP 403/);
+  assert.match(flat, /setup script on claude\.ai and in `docs\/routines\/dependabot-review\.md` together/);
+  assert.match(flat, /installs 26, 26\.4\.0/);
+  const onlyMissing = renderMarkdown({
+    head: "f00ba47",
+    results: current,
+    nodePins: { versions: ["26"], missing: [{ repo: "o/a", pin: "27" }], unreadable: [] },
+  });
+  assert.match(onlyMissing, /- o\/a pins `27`/, "a missing pin alone shows the section");
+  const empty = renderMarkdown({
+    head: "f00ba47",
+    results: current,
+    nodePins: { versions: ["26"], missing: [{ repo: "o/e", pin: "" }], unreadable: [] },
+  });
+  assert.match(empty, /- o\/e has an empty `\.nvmrc`/);
+  assert.doesNotMatch(onlyMissing, /Could not read the `\.nvmrc`/);
+  const onlyUnreadable = renderMarkdown({
+    head: "f00ba47",
+    results: current,
+    nodePins: { versions: ["26"], missing: [], unreadable: [{ repo: "o/b", error: "HTTP 403" }] },
+  });
+  assert.match(onlyUnreadable, /Could not read the `\.nvmrc` of:\n\n- o\/b: HTTP 403/, "an unreadable pin alone shows the section");
+  assert.doesNotMatch(onlyUnreadable, /pins `/);
+  const covered = renderMarkdown({ head: "f00ba47", results: current, nodePins: { versions: ["26"], missing: [], unreadable: [] } });
+  assert.doesNotMatch(covered, /Node pins:|pins `/);
+  assert.match(covered.replace(/\s+/g, " "), /setup script installs every Node version its repositories pin/);
+});
+
+test("driftCount keeps the drift issue open for a consumer behind or unreadable, and for a Node pin missing or unreadable", () => {
+  const clear = { versions: ["26"], missing: [], unreadable: [] };
+  const current = { repo: "o/c", sync: false, items: [] };
+  assert.equal(driftCount({ results: [current], nodePins: clear }), 0);
+  assert.equal(
+    driftCount({ results: [current], nodePins: { ...clear, missing: [{ repo: "o/a", pin: "26.15.0" }] } }),
+    1,
+    "a missing pin alone keeps the issue open",
+  );
+  assert.equal(
+    driftCount({ results: [current], nodePins: { ...clear, unreadable: [{ repo: "o/b", error: "HTTP 403" }] } }),
+    1,
+    "an unreadable pin is never read as covered",
+  );
+  assert.equal(
+    driftCount({
+      results: [current, { repo: "o/d", items: [{ kind: "skill", name: "ship", state: "missing" }] }, { repo: "o/e", error: "HTTP 500" }],
+      nodePins: { ...clear, missing: [{ repo: "o/a", pin: "27" }] },
+    }),
+    3,
+  );
 });

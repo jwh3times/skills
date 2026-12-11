@@ -13,7 +13,9 @@ environment snapshots its filesystem after setup and reuses it, so the prompt's 
 finds the version already there instead of downloading it on every run (#93). A setup that runs
 longer than roughly five minutes is not snapshotted, so keep the list to the pinned versions. When
 a reviewed repository moves its `.nvmrc` to a version not in the list, add it there and here
-together. The script, verbatim:
+together. The `consumer-drift` issue reports such a version: `scripts/consumer-drift.mjs` reads the
+list from the script below and the repositories from the Repositories list, so keep the loop's
+`for v in …; do nvm install` shape and that heading. The script, verbatim:
 
 ```bash
 #!/bin/bash
