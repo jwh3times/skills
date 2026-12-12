@@ -72,8 +72,8 @@ names inside the worktree. Keep `root` from the answer: every command below take
 `--root "$root"`, and runs there. Step 7 removes it, whatever happens in between.
 
 Each run below takes the test's single-test command from `Test commands` as `--command`, `--cwd`
-for its folder (`.` for one that runs from the repository's top), and `--zero-match` for each
-`Zero-match signature` line. The command runs in bash on every machine (Git Bash on Windows,
+for its folder (`.` for one that runs from the repository's top), `--zero-match` for each
+`Zero-match signature` line, and `--port` for each of its suite's `ports`. The command runs in bash on every machine (Git Bash on Windows,
 which `mutate.mjs` finds from git's own install), so write it as any bash snippet: single quotes,
 `VAR=value command`, `&&`. A command that needs backslashes goes in a script file the command runs
 instead, since the shell that calls `mutate.mjs` mangles them. The `outcome` of a run is `red`,
@@ -83,6 +83,12 @@ it), or it failed and printed no test count, so its runner may never have starte
 manager that failed before it), or the checkout's package links point into the worktree
 (`checkoutChanged`, below): that run proves nothing either way, so the test or mutation it was for
 is reported unproven, never killed.
+An `error` with a non-empty `portsInUse` ran nothing and wrote nothing: something already listens
+on a port the suite's servers need (a dev server started from the checkout, or one an earlier run
+left behind), and the suite would have reused it and tested its code instead of the worktree's.
+Never stop that process: report the test or mutation unproven, with the port. Every later run
+that names a taken port is refused the same way, so name the port once and go on with the runs
+that need none.
 A file inside a folder `setup` linked is never edited (`mutate.mjs` refuses it); a
 runner may still write its caches there.
 
@@ -200,7 +206,8 @@ the caller runs.
 **Survivors:** <file:line — the mutation — the input a test would need>, or none.
 **Zero-match runs:** <command — what it printed>, or none.
 **Names:** <asserted text not found in the source>, or all found.
-**Not proven:** <tests that could not run here, and why>.
+**Not proven:** <tests that could not run here, and why; for a taken port, the port and "stop the
+server on it and run again">.
 **Checkout changed:** <the links `checkoutChanged` named, and the reinstall that restores them>,
 or untouched.
 **Verdict:** proven, or not proven: <the reasons, in one line each>.

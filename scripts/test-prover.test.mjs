@@ -7,10 +7,12 @@ import {
   readFileSync,
   rmSync,
   rmdirSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -561,6 +563,140 @@ test("a search that does not match writes nothing and runs nothing", async (t) =
     main(["edit", "--root", root, "--file", "../outside.mjs", "--search", "a", "--replace", "b", "--command", "node touch.mjs"]),
     /inside the worktree/,
   );
+});
+
+// A TCP server listening on `host` at a port the system picks, closed when the test ends. Resolves to
+// its port, or to null when the machine cannot listen there (IPv6 turned off).
+function listen(t, host) {
+  return new Promise((resolve) => {
+    const server = net.createServer((socket) => socket.destroy());
+    server.once("error", () => resolve(null));
+    server.listen(0, host, () => {
+      t.after(() => new Promise((done) => server.close(() => done())));
+      resolve(server.address().port);
+    });
+  });
+}
+
+// A port nothing listens on: one the system handed out and that has since been closed.
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+test("parseArgs takes --port as a TCP port, repeated", () => {
+  const options = parseArgs(["run", "--root", "/w", "--command", "x", "--port", "5573", "--port", "8787"]);
+  assert.deepEqual(options.ports, [5573, 8787]);
+  assert.deepEqual(parseArgs(["run", "--root", "/w", "--command", "x"]).ports, []);
+  assert.deepEqual(
+    parseArgs(["run", "--root", "/w", "--command", "x", "--port", "1", "--port", "65535"]).ports,
+    [1, 65535],
+    "both ends of the range are ports",
+  );
+  for (const bad of ["0", "65536", "80a", "-1", "3.5"]) {
+    assert.throws(() => parseArgs(["run", "--root", "/w", "--command", "x", "--port", bad]), /--port takes/);
+  }
+});
+
+test("a run whose --port is taken is an error that names the port, and runs nothing", async (t) => {
+  const repo = fixtureRepo(t);
+  const { root } = await scratch(t, repo);
+  const port = await listen(t, "127.0.0.1");
+  const result = await main(["run", "--root", root, "--port", String(port), "--command", "node touch.mjs"]);
+  assert.equal(result.outcome, "error");
+  assert.deepEqual(result.portsInUse, [port]);
+  assert.equal(result.exitCode, null);
+  assert.match(result.tail.join("\n"), new RegExp(`${port}`));
+  assert.equal(existsSync(path.join(root, "ran.txt")), false, "the command never ran");
+});
+
+test("an edit or revert whose --port is taken writes no file and runs nothing", async (t) => {
+  const repo = fixtureRepo(t);
+  const { root } = await scratch(t, repo);
+  const port = await listen(t, "127.0.0.1");
+  const before = bytes(root, "guard.mjs");
+  const touched = statSync(path.join(root, "guard.mjs")).mtimeMs;
+  const edit = await main([
+    "edit",
+    "--root",
+    root,
+    "--file",
+    "guard.mjs",
+    "--search",
+    "n >= 0",
+    "--replace",
+    "n > 0",
+    "--port",
+    String(port),
+    "--command",
+    "node touch.mjs",
+  ]);
+  assert.equal(edit.outcome, "error");
+  assert.deepEqual(edit.portsInUse, [port]);
+  assert.equal(edit.applied, false);
+  const revert = await main([
+    "revert",
+    "--root",
+    root,
+    "--base",
+    "HEAD~1",
+    "--file",
+    "guard.mjs",
+    "--port",
+    String(port),
+    "--command",
+    "node touch.mjs",
+  ]);
+  assert.equal(revert.outcome, "error");
+  assert.deepEqual(revert.portsInUse, [port]);
+  assert.equal(revert.applied, false);
+  assert.ok(bytes(root, "guard.mjs").equals(before));
+  assert.equal(statSync(path.join(root, "guard.mjs")).mtimeMs, touched, "the file was never written, not even put back");
+  assert.equal(existsSync(path.join(root, "ran.txt")), false, "the command never ran");
+});
+
+test("a port taken on IPv6 loopback only is taken too", async (t) => {
+  const port = await listen(t, "::1");
+  if (port === null) {
+    t.skip("this machine cannot listen on ::1");
+    return;
+  }
+  const repo = fixtureRepo(t);
+  const { root } = await scratch(t, repo);
+  const result = await main(["run", "--root", root, "--port", String(port), "--command", "node touch.mjs"]);
+  assert.equal(result.outcome, "error");
+  assert.deepEqual(result.portsInUse, [port]);
+  assert.equal(existsSync(path.join(root, "ran.txt")), false);
+});
+
+test("with every --port free, the run goes ahead and is read as before", async (t) => {
+  const repo = fixtureRepo(t);
+  const { root } = await scratch(t, repo);
+  const port = await freePort();
+  const green = await main(["run", "--root", root, "--port", String(port), "--command", "node --test guard.test.mjs"]);
+  assert.equal(green.outcome, "green");
+  assert.equal(green.testCount, 3);
+  assert.deepEqual(green.portsInUse, []);
+  const red = await main([
+    "edit",
+    "--root",
+    root,
+    "--file",
+    "guard.mjs",
+    "--search",
+    "n >= 0",
+    "--replace",
+    "n > 0",
+    "--port",
+    String(port),
+    "--command",
+    "node --test guard.test.mjs",
+  ]);
+  assert.equal(red.outcome, "red");
+  assert.equal(red.restored, true);
 });
 
 test("it refuses to touch a checkout that is not a scratch worktree", async (t) => {
