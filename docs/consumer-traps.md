@@ -97,9 +97,9 @@ behavior, so it holds for every new consumer.
   or set `pnpm_config_verify_deps_before_run=false` as `skills/test-prover/mutate.mjs` does (the
   `npm_config_` form does not reach pnpm 12). To recover, run `pnpm install --frozen-lockfile` in
   the damaged checkout, with `--config.confirm-modules-purge=false` where there is no terminal.
-- **A browser suite on a fixed port.** Found by `test-prover` (#215): proved from its scratch
-  worktree, a suite that reuses a server already up on its port tests the checkout's code, not
-  the worktree's, and passes. A command that unsets `CI` (`env -u CI npx playwright test …`)
+- **A browser suite on a fixed port.** Found by `test-prover` (#215): proved from `test-prover`'s
+  scratch worktree, a suite that reuses a server already up on its port tests the checkout's code,
+  not the worktree's, and passes. A command that unsets `CI` (`env -u CI npx playwright test …`)
   reuses whatever server is up, even where the config reuses only outside CI. Name the suite's
   server ports as `ports` in its `Test commands` entry (`docs/agents/test-proof.md`), and
   `mutate.mjs` refuses the run while one is taken. The `docs/agents/test-proof.md` section of

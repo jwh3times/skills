@@ -372,12 +372,11 @@ already up on its fixed port would test that server's code, from the checkout, i
 worktree's, and silently in three cases: a `webServer` with `reuseExistingServer: true`, a
 server the command only waits for, and a command that unsets `CI` itself (`env -u CI npx
 playwright test …`), which brings back the reuse of a config that reuses only outside CI
-(`reuseExistingServer: !process.env.CI`). Without that last command such a config fails loudly,
-since every run sets `CI=true`, but as an `error` with no reason given. `mutate.mjs` refuses each
-before the run,
-and the prover reports the test unproven with the port. An in-place mode that proves in the
-calling checkout was rejected: it breaks the promise that the prover never writes it, and a run
-that dies midway leaves it changed.
+(`reuseExistingServer: !process.env.CI`). Unless the command unsets `CI`, such a config fails
+loudly, since every run sets `CI=true`, but as an `error` with no reason given. `mutate.mjs`
+refuses each before the run, and the prover reports the test unproven with the port. An in-place
+mode that proves in the calling checkout was rejected: it breaks the promise that the prover never
+writes it, and a run that dies midway leaves it changed.
 
 ### `docs/agents/dev-flow.md`, `triage-labels.md`, and the `agents-md` text
 
