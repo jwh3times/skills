@@ -368,10 +368,13 @@ testing docs. The 2026-11-17 audits are the evidence: LeaseBook listed about 21 
 traps, valleys-at-ashebrook-hoa seven ways a test had been vacuous, and GuardianTracker broke each
 guard by hand on every fix to see its test fail. A `Test commands` entry may name `ports`, the
 local ports its servers listen on (#215, 2026-12-11). A browser suite that reuses a server
-already up on its fixed port (a `webServer` with `reuseExistingServer: true`, or a server the
-command only waits for) would test that server's code, from the checkout, instead of the
-worktree's. A config that reuses only outside CI already fails loudly, since every run sets
-`CI=true`, but as an `error` with no reason given. `mutate.mjs` refuses either before the run,
+already up on its fixed port would test that server's code, from the checkout, instead of the
+worktree's, and silently in three cases: a `webServer` with `reuseExistingServer: true`, a
+server the command only waits for, and a command that unsets `CI` itself (`env -u CI npx
+playwright test …`), which brings back the reuse of a config that reuses only outside CI
+(`reuseExistingServer: !process.env.CI`). Without that last command such a config fails loudly,
+since every run sets `CI=true`, but as an `error` with no reason given. `mutate.mjs` refuses each
+before the run,
 and the prover reports the test unproven with the port. An in-place mode that proves in the
 calling checkout was rejected: it breaks the promise that the prover never writes it, and a run
 that dies midway leaves it changed.
