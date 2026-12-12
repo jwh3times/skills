@@ -605,9 +605,10 @@ test("a run whose --port is taken is an error that names the port, and runs noth
   const repo = fixtureRepo(t);
   const { root } = await scratch(t, repo);
   const port = await listen(t, "127.0.0.1");
-  const result = await main(["run", "--root", root, "--port", String(port), "--command", "node touch.mjs"]);
+  const free = await freePort();
+  const result = await main(["run", "--root", root, "--port", String(free), "--port", String(port), "--command", "node touch.mjs"]);
   assert.equal(result.outcome, "error");
-  assert.deepEqual(result.portsInUse, [port]);
+  assert.deepEqual(result.portsInUse, [port], "only the taken port is named");
   assert.equal(result.exitCode, null);
   assert.match(result.tail.join("\n"), new RegExp(`${port}`));
   assert.equal(existsSync(path.join(root, "ran.txt")), false, "the command never ran");
@@ -679,7 +680,7 @@ test("with every --port free, the run goes ahead and is read as before", async (
   const green = await main(["run", "--root", root, "--port", String(port), "--command", "node --test guard.test.mjs"]);
   assert.equal(green.outcome, "green");
   assert.equal(green.testCount, 3);
-  assert.deepEqual(green.portsInUse, []);
+  assert.equal("portsInUse" in green, false, "a run that went ahead prints what it would without --port");
   const red = await main([
     "edit",
     "--root",

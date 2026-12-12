@@ -74,22 +74,22 @@ names inside the worktree. Keep `root` from the answer: every command below take
 
 Each run below takes the test's single-test command from `Test commands` as `--command`, `--cwd`
 for its folder (`.` for one that runs from the repository's top), `--zero-match` for each
-`Zero-match signature` line, and `--port` for each of its suite's `ports`. The command runs in bash on every machine (Git Bash on Windows,
-which `mutate.mjs` finds from git's own install), so write it as any bash snippet: single quotes,
-`VAR=value command`, `&&`. A command that needs backslashes goes in a script file the command runs
-instead, since the shell that calls `mutate.mjs` mangles them. The `outcome` of a run is `red`,
+`Zero-match signature` line, and `--port` for each of its suite's `ports`. The command runs in
+bash on every machine (Git Bash on Windows, which `mutate.mjs` finds from git's own install), so
+write it as any bash snippet: single quotes, `VAR=value command`, `&&`. A command that needs
+backslashes goes in a script file the command runs instead, since the shell that calls
+`mutate.mjs` mangles them. The `outcome` of a run is `red`,
 `green`, `zero-match`, `timeout` or `error`; read `tail` for why. `error` means the command never
 ran or never finished on its own (it could not start, the shell did not find it, a signal ended
 it), or it failed and printed no test count, so its runner may never have started (a package
 manager that failed before it), or the checkout's package links point into the worktree
 (`checkoutChanged`, below): that run proves nothing either way, so the test or mutation it was for
 is reported unproven, never killed.
-An `error` with a non-empty `portsInUse` ran nothing and wrote nothing: something already listens
-on a port the suite's servers need (a dev server started from the checkout, or one an earlier run
-left behind), and the suite would have reused it and tested its code instead of the worktree's.
-Never stop that process: report the test or mutation unproven, with the port. Every later run
-that names a taken port is refused the same way, so name the port once and go on with the runs
-that need none.
+An `error` with `portsInUse` ran nothing and wrote nothing: something already listens on a port
+the suite's servers need (a dev server started from the checkout, or one an earlier run left
+behind). Report the test or mutation unproven, with the port, and leave that process running.
+Go on with every later run as planned: each checks its ports again, and goes ahead once they are
+free.
 A file inside a folder `setup` linked is never edited (`mutate.mjs` refuses it); a
 runner may still write its caches there.
 

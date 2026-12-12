@@ -954,7 +954,8 @@ per-project install and the shared scripts are recorded under Architecture.
       `checkoutChanged`, the checkout's package links that point into the scratch folder; a run
       that leaves any is an `error`. With `--port`, a run first checks each port its servers
       need over IPv4 and IPv6 loopback, and when one is taken it writes nothing, runs nothing and
-      returns an `error` naming it in `portsInUse` (#215): it never stops what holds the port. It never
+      returns an `error` naming it in `portsInUse` (#215): it never stops what holds the port.
+      It never
       runs `git checkout --`, `restore`, `stash`, `reset` or `clean`: the guard (Decision 13)
       asks before those on a dirty tree, and in the live checkout they would discard the work
       under proof. It refuses a checkout's main worktree. The `mattpocock/skills` `/implement` and
