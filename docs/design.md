@@ -366,7 +366,15 @@ repository's own list of ways a test passes vacuously, default `docs/agents/veri
 it exists). Each repository's file is built at rollout from its `ship.md` `Fast checks` and its
 testing docs. The 2026-11-17 audits are the evidence: LeaseBook listed about 21 "false green"
 traps, valleys-at-ashebrook-hoa seven ways a test had been vacuous, and GuardianTracker broke each
-guard by hand on every fix to see its test fail.
+guard by hand on every fix to see its test fail. A `Test commands` entry may name `ports`, the
+local ports its servers listen on (#215, 2026-12-11). A browser suite that reuses a server
+already up on its fixed port (a `webServer` with `reuseExistingServer: true`, or a server the
+command only waits for) would test that server's code, from the checkout, instead of the
+worktree's. A config that reuses only outside CI already fails loudly, since every run sets
+`CI=true`, but as an `error` with no reason given. `mutate.mjs` refuses either before the run,
+and the prover reports the test unproven with the port. An in-place mode that proves in the
+calling checkout was rejected: it breaks the promise that the prover never writes it, and a run
+that dies midway leaves it changed.
 
 ### `docs/agents/dev-flow.md`, `triage-labels.md`, and the `agents-md` text
 
@@ -944,7 +952,10 @@ per-project install and the shared scripts are recorded under Architecture.
       pointing the checkout's package links into the worktree. So each run sets
       `pnpm_config_verify_deps_before_run=false`, and `run`, `edit`, `revert` and `teardown` return
       `checkoutChanged`, the checkout's package links that point into the scratch folder; a run
-      that leaves any is an `error`. It never
+      that leaves any is an `error`. With `--port`, a run first checks each port its servers
+      need over IPv4 and IPv6 loopback, and when one is taken it writes nothing, runs nothing and
+      returns an `error` naming it in `portsInUse` (#215): it never stops what holds the port.
+      It never
       runs `git checkout --`, `restore`, `stash`, `reset` or `clean`: the guard (Decision 13)
       asks before those on a dirty tree, and in the live checkout they would discard the work
       under proof. It refuses a checkout's main worktree. The `mattpocock/skills` `/implement` and
