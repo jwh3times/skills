@@ -1274,6 +1274,8 @@ waves, each a PR here or a refresh of the consumers:
     Considered Options, and the old ADR is deleted (ADRs already marked superseded in consumers
     stay). They also bold glossary terms inside definitions, make `to-tickets`' Parent section
     optional, and add a GitLab line and a sub-issues frontier query to `setup-matt-pocock-skills`.
+    Before the move, every installed snapshot skill here and on the 14 consumers' `main` matched
+    upstream at `d1478fc` byte for byte apart from line endings: no local edit had survived.
   - **The same 23 skills.** `resolving-merge-conflicts` goes: upstream removed it on 2026-09-24 and
     nothing outside the skills names it. `/pr`, `/retro` and `/implement-spec`, which `ask-matt` now
     routes to, stay out: `/pr` can start on its own and overlaps `ship`. The flow block says they are
@@ -1295,7 +1297,7 @@ waves, each a PR here or a refresh of the consumers:
   re-hashed after its edits. This repository doesn't run the check: its own skills are locked with
   source `.`, and their hashes go stale on a refresh by design. CLI 1.8.0 writes a version 2 lock
   whose hash ignores line endings (see Verified); the check reads both versions, so an install needs
-  no pinned CLI version.
+  no pinned CLI version. Each version lays the lock out its own way, though (Verified, 2026-12-11).
 
   Each consumer's refresh, beyond taking the skills, `sync-agents.mjs` and `check-skills.mjs`:
 
@@ -1467,6 +1469,20 @@ it at 32,041 bytes, but only 727 bytes from the cap.
   hash by 1.7.4's own rule and no `installMode`, like the other local entries. 1.9.0 adds the same
   entry with a version 2 hash and `installMode: "copy"`. Nothing reads a local entry's hash, so
   the self-install command keeps naming 1.7.4.
+
+`skills` 1.8.0, 1.9.1 and 1.10.1, Windows 11 (`core.autocrlf` true), 2026-12-11 (the pin move in
+#221): each ran the shared `mattpocock/skills` install command, pinned to `793bb190af`, in this
+repository over its version 2 lock.
+
+- **Each version writes the lock in its own layout.** 1.9.1 keeps the existing key order
+  (`source`, `ref`, `commit`, `sourceType`, `skillPath`, `computedHash`, `installMode`) and
+  changes only `ref`, `commit` and the moved skills' `computedHash`; #221's lock was written with
+  it. 1.8.0 drops each entry's `commit`, keeping `ref`. 1.10.1 keeps both but sorts every entry's
+  keys alphabetically and moves `version` to the end of the file, so the whole lock churns.
+  `check-skills.mjs` does not read key order, so all three pass it.
+- **A consumer's lock takes the newest layout on its next sync.** `consumer-sync.mjs` runs the
+  install commands as plain `npx skills`, which in a consumer resolves to the latest CLI (1.10.1
+  on this date), so a sync pull request can rewrite every line of the lock.
 
 ## Found while surveying (fix in the source repos)
 
