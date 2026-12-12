@@ -113,9 +113,10 @@ failed; a skipped, todo or filtered-out test is not counted. `zero-match` means 
 selected nothing, or every test it selected skipped itself (a missing service or variable): the
 test as written never runs in that form, which is a finding, and the proof of that test stops
 there. `red` means it fails with the fix in place: report it and go on with the others.
-`error` with an empty `checkoutChanged` means the command never ran, never finished on its own, or
-failed before its runner printed a count: correct the command (and say which `Test commands` entry
-is wrong), or report the test unproven.
+`error` with an empty `checkoutChanged` and no `portsInUse` means the command never ran, never
+finished on its own, or failed before its runner printed a count: correct the command (and say
+which `Test commands` entry is wrong), or report the test unproven. One with `portsInUse` is the
+taken port of step 2, not a wrong command.
 A `testCount` of `null` means the runner printed no count this script reads: give it `--count`, or
 name the test as unproven for want of a count.
 
