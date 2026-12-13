@@ -614,8 +614,9 @@ per-project install and the shared scripts are recorded under Architecture.
      under this scheme too; the rest of `Skipped tags` still does not apply.
    - **One GitHub App pushes the stamp.** `GITHUB_TOKEN` cannot be a ruleset bypass actor, so a
      user-owned App is installed on each consumer, added as a bypass actor on its `main` ruleset,
-     with its key as a secret of a `release` environment that only `main` can deploy to, and the
-     job that mints the App's token declares `environment: release`: a human step per consumer.
+     with its key as a secret of a `release` environment (TirelessInvest's `production`) that only
+     `main` can deploy to, and the job that mints the App's token declares that environment: a
+     human step per consumer.
      **Amended 2026-12-13 (#134):** the key was a repository secret, which a workflow on any
      pushed branch can read, and the App bypasses each consumer's `main` ruleset, so one branch
      workflow could mint a token and push to `main` past its checks in every repository the App is
