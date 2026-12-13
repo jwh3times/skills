@@ -126,8 +126,18 @@ finished: read the job, as the `Guide` says, before waiting longer.
 - **`blocked`** with every check green and nothing missing: a new code scanning alert, or a rule
   that is not a check. Report each of `codeScanningAlerts` (rule, path and line, link) and stop:
   fixing one is a change to the branch, and dismissing one is the user's decision. With no alerts,
-  a CodeQL upload that never registered is the usual cause; the `Guide` names its remedy. Otherwise
-  report what `rules` requires and stop.
+  a CodeQL upload that never registered is the usual cause; the `Guide` names its remedy. A PR
+  from a fork is the exception when `rules.codeScanning` is set under CodeQL default setup:
+
+  ```bash
+  gh pr view <n> -R "<Public repository>" --json isCrossRepository --jq .isCrossRepository  # true
+  gh api "repos/<Public repository>/code-scanning/default-setup" --jq .state  # configured
+  ```
+
+  Default setup never analyzes a fork's PR, so no analysis will run on its head, and a push or
+  reopening the PR never starts one. Skip the upload remedy, report that, and stop: only the
+  owner's change to the ruleset or to the CodeQL setup lets it merge. Otherwise report what
+  `rules` requires and stop.
 - **`behind`:** step 3. **`conflicts`**, **`closed`**, **`draft`:** as in step 2.
 - **`ready`:** step 5.
 
