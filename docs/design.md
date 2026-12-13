@@ -1033,6 +1033,20 @@ per-project install and the shared scripts are recorded under Architecture.
       failed or was skipped gets its own **Done** line.
     - **It never acts.** No writes, no tracker scan: with nothing pending, **Next** names
       `/what-next` and leaves running it to the user.
+17. **No fork PR merges here, and this repository's `main` ruleset has no bypass** (settled
+    2026-12-13, #164). CodeQL default setup never analyzes a pull request from a fork, so the
+    ruleset's code scanning rule holds every one (`docs/consumer-traps.md`). That block is kept
+    rather than worked around. A consumer's ruleset is its own: one on `stamp-on-tag` keeps the
+    release App as its bypass actor (Decision 9).
+    - **Outside contributions are read, not merged.** Text merged here becomes agent instructions
+      and hooks in every consumer, so trust in the author decides, not a clean diff. An outside PR
+      gets a read-only review (never checked out or run), and a fix worth having is redone on the
+      owner's branch: #162 was closed unmerged and redone as #163. The block is a backstop to that
+      rule, so CodeQL stays on default setup.
+    - **No bypass actor, not even the repository admin.** The agents merge with the owner's token,
+      an admin's, so a bypass would let `land` (which `dependabot` hands its merges to) or a
+      mistaken command merge past a red or missing check. A pull request held by a check that
+      cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 
 ## Convergence
 
