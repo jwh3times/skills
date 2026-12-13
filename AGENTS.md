@@ -137,7 +137,9 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   scanning, code quality (its `code_quality` rule), and every review thread resolved, Copilot's
   included. Renaming a job or changing the matrix there needs the ruleset's required checks
   changed when it merges, not before (`docs/consumer-traps.md`), or every pull request waits on a
-  check that never reports.
+  check that never reports. It has no bypass actor, and a pull request from a fork is never merged:
+  CodeQL never scans one, and an outside fix is redone on the owner's branch (Decision 17 in
+  `docs/design.md`).
   Every action is pinned to a full commit SHA, which the repository's Actions settings require,
   and Dependabot moves the pins.
 

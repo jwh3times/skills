@@ -39,6 +39,16 @@ behavior, so it holds for every new consumer.
   code scanning rule needs a CodeQL analysis of the PR's head, and default setup analyzes a pull
   request only on a push. With every check green and no alerts, an empty commit on the branch
   starts the analysis.
+- **A PR from a fork is `BLOCKED` for good under CodeQL default setup.** Found in this repository
+  on #162 (2026-11-29). Default setup analyzes pull requests "excluding pull requests from forks"
+  (GitHub's *About setup types for code scanning*), so no CodeQL run is created for a fork's
+  head, not even one awaiting approval. The `main` ruleset's code scanning rule then holds the PR
+  with every check green. Unlike the entry above, neither a push nor closing and reopening the PR
+  helps, and with no bypass actor nobody can merge it, the admin included. Whether the
+  `code_quality` rule reports on a fork PR is unverified. This repository merges no fork PRs
+  (Decision 17 in `docs/design.md`), so the block costs nothing here. A consumer that does take
+  outside PRs needs CodeQL advanced setup (a `codeql.yml` workflow, with default setup turned off)
+  and a fork PR seen to get an analysis, or a bypass actor, before it relies on one.
 - **Requiring an unmerged PR's new checks blocks every other PR.** Found in this repository
   (2026-11-25). A branch reports the jobs of the workflow it carries, so until it includes the PR
   that adds the new check names, it reports only the old ones. A `main` ruleset that already
