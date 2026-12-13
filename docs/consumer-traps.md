@@ -86,6 +86,11 @@ behavior, so it holds for every new consumer.
 - **`workflow_run` deploys.** A `workflow_run` deploy must check out
   `github.event.workflow_run.head_sha`. After a merge, `main`'s tip is the stamp commit, and the
   run's listed head is the default branch's head, not the merge.
+- **An environment secret falls back to the repository's.** A job that declares
+  `environment: release` reads the environment's `RELEASE_APP_PRIVATE_KEY` when it has one, and
+  the repository secret of the same name when it does not. So a green run after the move proves
+  nothing while the repository copy exists: delete it first, then let the next stamp run prove the
+  environment's copy, and restore it from the secret store if that run fails.
 - **Bash steps in GitHub Actions** run with `-eo pipefail`, so `git show … | awk '{exit}'` fails on
   SIGPIPE. Write to a file first.
 

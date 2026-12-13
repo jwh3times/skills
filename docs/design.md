@@ -614,7 +614,14 @@ per-project install and the shared scripts are recorded under Architecture.
      under this scheme too; the rest of `Skipped tags` still does not apply.
    - **One GitHub App pushes the stamp.** `GITHUB_TOKEN` cannot be a ruleset bypass actor, so a
      user-owned App is installed on each consumer, added as a bypass actor on its `main` ruleset,
-     with its key as a repository secret: a human step per consumer. App-token pushes trigger
+     with its key as a secret of a `release` environment (TirelessInvest's `production`) that only
+     `main` can deploy to, and the job that mints the App's token declares that environment: a
+     human step per consumer.
+     **Amended 2026-12-13 (#134):** the key was a repository secret, which a workflow on any
+     pushed branch can read, and the App bypasses each consumer's `main` ruleset, so one branch
+     workflow could mint a token and push to `main` past its checks in every repository the App is
+     installed on. A key is only as safe as its most exposed copy, so every consumer moved it,
+     as this repository had (Decision 10). App-token pushes trigger
      workflows, which `[skip ci]` suppresses; no consumer has a tag-triggered workflow. Deployers
      that watch `main` outside Actions (Pages or Railway Git integrations) are checked per
      consumer when it moves.
@@ -673,8 +680,8 @@ per-project install and the shared scripts are recorded under Architecture.
       **Amended 2026-11-25 (#117):** only the `RELEASE_APP_CLIENT_ID` variable is
       repository-level. The App's key, `RELEASE_APP_PRIVATE_KEY`, is a secret of the
       `consumer-sync` environment, which only `main` can deploy to, so a workflow on another branch
-      cannot read it. The consumers still keep the key as a repository secret (Decision 9); moving
-      it there too is #134.
+      cannot read it. Since 2026-12-13 (#134) the consumers keep it the same way, in a `release`
+      environment (Decision 9).
       **Amended 2026-12-08 (#182):** since Decision 15 (2026-11-23), `consumer-sync.mjs` runs two
       steps before the install commands: it removes each skill retired here that the consumer's
       lock still holds from here (`RETIRED_SKILLS`), and moves each renamed settings file to its
