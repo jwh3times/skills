@@ -85,7 +85,9 @@ const RULES = [
 // `onBase` lists the commits on the base branch, as the compare API answers for them, behind its
 // tip `baseTip`; `unknown`, the ones it refuses to compare; `compareFailures`, retryable errors
 // the next compare calls throw.
-function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }, alerts = [], runs = [], history, tags = [], workflowRuns = {}, checkRuns = {}, failures = [], prCommits = [], onBase = [BASE], baseTip = null, unknown = [], compareFailures = [] } = {}) {
+// `issues` maps a number in this repository to an issue's state, or to `{ pr: state }` for a pull
+// request; `elsewhere` holds the same for other repositories, by `owner/name`.
+function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }, elsewhere = {}, alerts = [], runs = [], history, tags = [], workflowRuns = {}, checkRuns = {}, failures = [], prCommits = [], onBase = [BASE], baseTip = null, unknown = [], compareFailures = [] } = {}) {
   const calls = [];
   let prIndex = 0;
   const failCompare = [...compareFailures];
@@ -128,9 +130,14 @@ function fakeRepo({ prs = [pullRequest()], rules = RULES, issues = { 4: "OPEN" }
     }
     if (query.startsWith("query Issues(")) {
       const repository = {};
+      const name = `${variables.owner}/${variables.name}`;
+      const known = name === REPO ? issues : (elsewhere[name] ?? {});
       for (const match of query.matchAll(/i(\d+): issueOrPullRequest/g)) {
         const number = Number(match[1]);
-        repository[`i${number}`] = issues[number] ? { typename: "Issue", number, state: issues[number] } : null;
+        const found = known[number];
+        if (!found) repository[`i${number}`] = null;
+        else if (found.pr) repository[`i${number}`] = { typename: "PullRequest", number, state: found.pr };
+        else repository[`i${number}`] = { typename: "Issue", number, state: found };
       }
       return { repository };
     }
@@ -285,7 +292,7 @@ test("pr reports a ready PR with its checks, closing issues and the issues it on
 test("a closing reference the link line does not name, or names as Part of, is unexpected", () => {
   const partOf = fakeRepo({ prs: [pullRequest({ body: "Part of #3.", closing: [{ number: 3, state: "OPEN", repo: REPO }] })] });
   assert.deepEqual(runWith(partOf, ["pr", "--repo", REPO, "--pr", "7"]).result.unexpectedClosing, [
-    { repo: REPO, number: 3, state: "OPEN" },
+    { repo: REPO, number: 3, state: "OPEN", kind: "issue" },
   ]);
   const negated = fakeRepo({
     prs: [pullRequest({ body: "Closes #3\n\nThis does not close #22.", closing: [{ number: 3, state: "OPEN", repo: REPO }, { number: 22, state: "OPEN", repo: REPO }] })],
@@ -298,11 +305,50 @@ test("a closing reference the link line does not name, or names as Part of, is u
   assert.deepEqual(runWith(stacked, ["pr", "--repo", REPO, "--pr", "7"]).result.unexpectedClosing, []);
 });
 
-test("a bot's PR skips the mention lookup, and a Dependabot author is flagged", () => {
-  const repo = fakeRepo({ prs: [pullRequest({ author: { typename: "Bot", login: "dependabot" }, body: "Bumps x. See #1314 upstream.", closing: [] })] });
+// jwh3times/skills#239: GitHub closes a pull request a closing keyword names, but
+// closingIssuesReferences lists only issues.
+test("a closing keyword outside the link line that names a pull request is unexpected too", () => {
+  const prose = fakeRepo({
+    prs: [pullRequest({ body: "Closes #1\n\nOnce this merges, Dependabot should close #2.", closing: [{ number: 1, state: "OPEN", repo: REPO }] })],
+    issues: { 2: { pr: "OPEN" } },
+  });
+  assert.deepEqual(runWith(prose, ["pr", "--repo", REPO, "--pr", "7"]).result.unexpectedClosing, [
+    { repo: REPO, number: 2, state: "OPEN", kind: "pr" },
+  ]);
+  // Each repository's numbers are looked up in that repository, and a PR named twice is one entry.
+  const elsewhere = fakeRepo({
+    prs: [pullRequest({ body: "Closes #3\n\nThis fixes #2, fixes acme/tools#9, resolves #4, and closes #2.", closing: [{ number: 3, state: "OPEN", repo: REPO }] })],
+    issues: { 2: { pr: "MERGED" }, 4: "OPEN" },
+    elsewhere: { "acme/tools": { 9: { pr: "OPEN" } } },
+  });
+  assert.deepEqual(runWith(elsewhere, ["pr", "--repo", REPO, "--pr", "7"]).result.unexpectedClosing, [
+    { repo: REPO, number: 2, state: "MERGED", kind: "pr" },
+    { repo: "acme/tools", number: 9, state: "OPEN", kind: "pr" },
+  ]);
+  // A reference GitHub already lists as a closing issue is not looked up again.
+  const listed = fakeRepo({
+    prs: [pullRequest({ body: "Closes #3\n\nThis does not close #22.", closing: [{ number: 3, state: "OPEN", repo: REPO }, { number: 22, state: "OPEN", repo: REPO }] })],
+    issues: {},
+  });
+  runWith(listed, ["pr", "--repo", REPO, "--pr", "7"]);
+  assert.equal(listed.calls.some((call) => call.query?.startsWith("query Issues(")), false);
+  // A pull request the link line names is meant, and an issue is GitHub's own list to report.
+  const named = fakeRepo({
+    prs: [pullRequest({ body: "Closes #2\n\nSee #4.", closing: [] })],
+    issues: { 2: { pr: "OPEN" }, 4: "OPEN" },
+  });
+  assert.deepEqual(runWith(named, ["pr", "--repo", REPO, "--pr", "7"]).result.unexpectedClosing, []);
+});
+
+test("a bot's PR skips the mention and closing-keyword lookups, and a Dependabot author is flagged", () => {
+  const repo = fakeRepo({
+    prs: [pullRequest({ author: { typename: "Bot", login: "dependabot" }, body: "Bumps x.\n\nSee #1314 upstream, which fixes #2.", closing: [] })],
+    issues: { 2: { pr: "OPEN" } },
+  });
   const { result } = runWith(repo, ["pr", "--repo", REPO, "--pr", "7"]);
   assert.equal(result.dependabot, true);
   assert.deepEqual(result.mentioned, []);
+  assert.deepEqual(result.unexpectedClosing, []);
   assert.equal(repo.calls.some((call) => call.query?.startsWith("query Issues(")), false);
 });
 
