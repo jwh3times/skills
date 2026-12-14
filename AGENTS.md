@@ -158,7 +158,8 @@ marked `sync: true` in `consumers.json` (those on `Scheme: stamp-on-tag`), it al
 GitHub App. The others are refreshed by hand the same way: `node scripts/consumer-sync.mjs
 <consumer-checkout>`, then run `open-pr` on that branch. To see the report locally, run
 `GH_TOKEN="$(gh auth token)" node scripts/consumer-drift.mjs`: it authenticates only from
-`GH_TOKEN` or `GITHUB_TOKEN`, never the `gh` login, and without either it reads no repository.
+`GH_TOKEN` or `GITHUB_TOKEN`. Without either its calls are anonymous, and GitHub's 60 an hour run
+out partway through one run, so every repository after that point comes back `HTTP 403`.
 
 ## Publishing
 
