@@ -154,8 +154,9 @@ Right before merging:
 - **Every issue or pull request the merge will close must be one the PR means to close.** GitHub
   reads a closing keyword anywhere in the body, negated ("does not close #22") or under `Part of`,
   and closes a pull request it names as well as an issue. `unexpectedClosing` lists each such
-  reference outside the link line, with its `kind` (`issue` or `pr`) and `state`. When it is not
-  empty, stop and ask. The fix is an edit to the PR body that drops the keyword, which the user
+  reference outside the link line, with its `kind` (`issue` or `pr`) and `state`; a bot's body,
+  which quotes upstream release notes, gets only its issues listed. When it is not empty, stop and
+  ask. The fix is an edit to the PR body that drops the keyword, which the user
   approves; then read the PR again.
 - **The verdict is `ready` for the head being landed**, from a `land.mjs pr --expect-head <head>`
   run just now.
