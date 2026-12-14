@@ -156,8 +156,10 @@ the Dependabot review's setup script lacks (which no sync pull request fixes). F
 marked `sync: true` in `consumers.json` (those on `Scheme: stamp-on-tag`), it also runs
 `scripts/consumer-sync.mjs` there and opens a `chore/take-skills` pull request through the release
 GitHub App. The others are refreshed by hand the same way: `node scripts/consumer-sync.mjs
-<consumer-checkout>`, then run `open-pr` on that branch. Run `node scripts/consumer-drift.mjs` to
-see the report locally.
+<consumer-checkout>`, then run `open-pr` on that branch. To see the report locally, run
+`GH_TOKEN="$(gh auth token)" node scripts/consumer-drift.mjs`: it authenticates only from
+`GH_TOKEN` or `GITHUB_TOKEN`. Without either its calls are anonymous, and GitHub's 60 an hour run
+out partway through one run, so every repository after that point comes back `HTTP 403`.
 
 ## Publishing
 
