@@ -759,6 +759,13 @@ per-project install and the shared scripts are recorded under Architecture.
       other answers `head-moved` with `newHead.reason`. "On the base branch" is the compare API's
       `behind` or `identical` for `<base>...<sha>`, checked against this repository on
       2026-12-10.
+    - **A closing keyword that names a pull request is unexpected too** (2026-12-14, #239).
+      GitHub closes a pull request a closing keyword names, but `closingIssuesReferences` lists
+      issues only, so "should close #664" in apexracers#666 closed Dependabot's PR #664 with
+      `unexpectedClosing` empty. `pr` now reads every closing keyword in the body, looks up each
+      one neither the link line nor GitHub's list names, and adds the pull requests among them
+      with `kind: "pr"` (the issues carry `kind: "issue"`). A bot's body is not searched, since
+      it quotes upstream release notes whose numbers are not this repository's.
 
 12. **One Dependabot review, sourced from each repository, and nothing merges on its own**
     (settled 2026-11-22). A scheduled "Dependabot PR reviewer" routine reviewed every repository's
