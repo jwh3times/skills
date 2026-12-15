@@ -15,7 +15,8 @@ longer than roughly five minutes is not snapshotted, so keep the list to the pin
 snapshot expires after roughly two days, and changing the setup script or the environment's allowed
 network hosts rebuilds it: the next session runs the script again and saves a fresh one. Claude
 Code's [cloud environments](https://code.claude.com/docs/en/cloud-environments) page ("Environment
-caching") documents all three; #245 observed the save and the reuse in a run's log. When
+caching") documents the snapshot, the five-minute limit, the expiry and the rebuild; in #245, two
+one-off tasks' logs showed the setup saved by one session and restored in the next. When
 a reviewed repository moves its `.nvmrc` to a version not in the list, add it there and here
 together. The `consumer-drift` issue reports such a version: `scripts/consumer-drift.mjs` reads the
 list from the script below and the repositories from the Repositories list, so keep the loop's
