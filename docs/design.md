@@ -803,9 +803,9 @@ per-project install and the shared scripts are recorded under Architecture.
       now pre-installs each pinned version into that nvm, and the environment reuses the
       snapshot it takes after setup, so the prompt's `nvm install` finds the version already
       there. A bare major (`26`) resolves to its latest release, so a release newer than the
-      snapshot is still downloaded until the snapshot expires, roughly weekly. The script's
-      version list must follow the reviewed repositories' `.nvmrc`: a new pin is added there and
-      in `docs/routines/dependabot-review.md`, which holds the script.
+      snapshot is still downloaded until the snapshot expires, after roughly two days (#245).
+      The script's version list must follow the reviewed repositories' `.nvmrc`: a new pin is
+      added there and in `docs/routines/dependabot-review.md`, which holds the script.
       **Amended 2026-12-11 (#214):** a reviewed repository that moves its pin does so in its own
       repository, which nothing here read, so the drift report now reads the `.nvmrc` of each
       repository on the routine's Repositories list and reports a version the script's list
