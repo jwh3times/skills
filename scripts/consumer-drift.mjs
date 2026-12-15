@@ -7,7 +7,8 @@
 //
 //   GH_TOKEN="$(gh auth token)" node scripts/consumer-drift.mjs   # a local run (AGENTS.md)
 //
-// Every form takes that `GH_TOKEN` prefix when run locally; CI sets the token itself:
+// Each form below takes the same prefix locally, unless `GH_TOKEN` or `GITHUB_TOKEN` is already
+// set in the shell; CI sets the token itself:
 //
 //   node scripts/consumer-drift.mjs                      # print the report as Markdown
 //   node scripts/consumer-drift.mjs --json <file>        # also write the result as JSON
