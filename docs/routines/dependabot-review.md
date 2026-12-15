@@ -23,7 +23,7 @@ list from the script below and the repositories from the Repositories list, so k
 export NVM_DIR=/opt/nvm
 [ -s "$NVM_DIR/nvm.sh" ] || exit 0
 . "$NVM_DIR/nvm.sh"
-for v in 26 26.4.0 26.14.0; do nvm install "$v" || echo "nvm install $v failed"; done
+for v in 26 26.4.0 26.14.0 26.15.0; do nvm install "$v" || echo "nvm install $v failed"; done
 exit 0
 ```
 
