@@ -5,6 +5,11 @@
 // `check-skills.mjs` in each consumer only proves the consumer matches its own lock, so without this
 // every merge here leaves the consumers behind, silently.
 //
+//   GH_TOKEN="$(gh auth token)" node scripts/consumer-drift.mjs   # a local run (AGENTS.md)
+//
+// Each form below takes the same prefix locally, unless `GH_TOKEN` or `GITHUB_TOKEN` is already
+// set in the shell; CI sets the token itself:
+//
 //   node scripts/consumer-drift.mjs                      # print the report as Markdown
 //   node scripts/consumer-drift.mjs --json <file>        # also write the result as JSON
 //   node scripts/consumer-drift.mjs --markdown <file>    # write the report to a file instead
@@ -12,9 +17,11 @@
 //
 // The consumers are listed in `consumers.json`; `sync: true` marks one the Consumers workflow keeps
 // current with pull requests (`scripts/consumer-sync.mjs`). Their files are read through the GitHub
-// API (`GH_TOKEN` or `GITHUB_TOKEN` when set), and compared by git object id: a skill by its folder's
-// tree, a script by its blob. The lock's `commit` field moves on every install, so it is never
-// compared; only content is.
+// API, authenticated only from `GH_TOKEN` or `GITHUB_TOKEN`: without either the calls are
+// anonymous, and GitHub's 60 anonymous requests an hour run out partway through one run, so every
+// repository after that point comes back `HTTP 403`. They are compared by git object id: a skill by
+// its folder's tree, a script by its blob. The lock's `commit` field moves on every install, so it
+// is never compared; only content is.
 //
 // It also reads the `.nvmrc` of each repository the Dependabot review routine reviews, and reports
 // a pinned Node version the routine's setup script does not install (both listed in
