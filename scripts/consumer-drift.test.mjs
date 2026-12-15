@@ -319,7 +319,7 @@ test("versionDate finds the upstream commit whose copy a consumer still has", ()
 
 test("the routine's document gives the Node versions its setup script installs and the repositories it reviews", () => {
   const routine = parseRoutine(readFileSync(path.join(repoRoot, "docs", "routines", "dependabot-review.md"), "utf8"));
-  assert.deepEqual(routine.versions, ["26", "26.4.0", "26.14.0"]);
+  assert.deepEqual(routine.versions, ["26", "26.4.0", "26.14.0", "26.15.0"]);
   // A repository joining the routine's list joins this one too.
   assert.deepEqual(routine.repos, [
     "holland-vip",
