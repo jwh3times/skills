@@ -1317,6 +1317,11 @@ waves, each a PR here or a refresh of the consumers:
     optional, and add a GitLab line and a sub-issues frontier query to `setup-matt-pocock-skills`.
     Before the move, every installed snapshot skill here and on the 14 consumers' `main` matched
     upstream at `d1478fc` byte for byte apart from line endings: no local edit had survived.
+    **Moved 2026-12-15** to `4cf254eb8a` (38 more upstream commits). `implement` now fetches
+    the ticket's spec when there is one and asks for review of every commit in the session.
+    `tdd` asks for independent evidence that boundary mocks match the real dependency.
+    The 23-skill selection stays the same. The updated tracker templates apply to new setups.
+    Existing repositories keep their own tracker instructions and the shared handoff.
   - **The same 23 skills.** `resolving-merge-conflicts` goes: upstream removed it on 2026-09-24 and
     nothing outside the skills names it. `/pr`, `/retro` and `/implement-spec`, which `ask-matt` now
     routes to, stay out: `/pr` can start on its own and overlaps `ship`. The flow block says they are
