@@ -25,6 +25,26 @@ setting below is a `##` heading in that file.
   skill. A tag workflow that runs `stamp-changelog.mjs` means `stamp-on-tag`. No tag workflow and
   no changelog means `none`.
 
+### Product-scoped stamp-on-tag
+
+When the root Scheme names independently tagged products, apply the release instructions once
+per affected product. Read its settings under `products/<slug>/docs/agents/releases.md`. Resolve
+the version file, changelog, fragments and source paths relative to that product. Keep the
+repository root as the working directory. Single-product commands stay unchanged.
+
+- For each affected product, write a distinct fragment and run the changelog check with
+  `--product <slug>` and its relative `--source` paths. Only use the fragment exemption for a
+  verified Dependabot PR affecting that product. Pass the same selector to next-version.
+- For stamping, supply `--product <slug> --baseline <full-commit-sha>`. The baseline is the
+  last excluded first-parent commit before the first release. After that the product's own
+  tags bound catch-up. An added fragment selects a release, including for shared changes.
+  A Dependabot merge touching the product can supply its PR title instead. Serialize writes
+  from clean checkouts and use the emitted tag and merge SHA for each release.
+- For release verification, pass `--product <slug>` to the land helper's release command.
+  Verify each expected tag separately. For audits use only `<slug>/vX.Y.Z` tags and that
+  product's changelog and pending fragments. Expect no product tag for site-only, docs-only
+  or tooling-only merges.
+
 ## Skipped tags
 
 - **Read by:** records-audit, open-pr
