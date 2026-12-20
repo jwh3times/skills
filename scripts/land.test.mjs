@@ -648,6 +648,23 @@ test("the release verdict follows the run for the merge's sha and the tag on the
   assert.equal(releaseVerdict([{ status: "completed", conclusion: "success" }], ["v1"]), "released");
 });
 
+test("product release verification ignores unrelated tags on the same merge", () => {
+  const verify = (product) => {
+    const repo = fakeRepo({
+      runs: [run_()],
+      history: [commit(MERGE, "Merge pull request #7", BASE)],
+      tags: ["alpha/v1.2.3", "v2.1.0", "beta/v1.0.0-rc", "beta/preview", "demo/v1.2.4"].map((name) => ({
+        name, target: { typename: "Commit", oid: MERGE },
+      })),
+    });
+    return runWith(repo, [
+      "release", "--repo", REPO, "--sha", MERGE, "--workflow", "version.yml", "--product", product,
+    ]).result;
+  };
+  assert.equal(verify("beta").verdict, "untagged");
+  assert.deepEqual(verify("alpha").main.tags, ["alpha/v1.2.3"]);
+});
+
 test("release finds the workflow's run by the merge sha, ignoring other workflows' runs", () => {
   const repo = fakeRepo({
     runs: [run_(), run_({ id: 2, name: "CI", path: ".github/workflows/ci.yml", status: "in_progress", conclusion: null })],
