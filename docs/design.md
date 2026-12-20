@@ -82,6 +82,11 @@ scripts a repository copies run without an agent, so they read what they need th
 (`next-version.mjs` the `Version file`, `sync-agents.mjs` the `AGENTS.md blocks`). The machine
 config is a shell-style `KEY=value` file.
 
+For independent releases in one repository, the root `Scheme` lists the products. The release
+scripts take `--product <slug>` and read release settings under `products/<slug>/docs/agents/`.
+The [product release procedure](../settings/releases.md#product-scoped-stamp-on-tag) describes
+which merges receive each product's tag and how to check them.
+
 **Settings definitions.** This repository keeps one catalog, `settings/<topic>.md`: each setting's
 name, kind, meaning, and how step 0 discovers it. A build script copies the topics a skill reads
 into `skills/<name>/settings/`, so every installed skill carries the definitions it needs; its

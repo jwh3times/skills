@@ -36,6 +36,9 @@ When the root Scheme names independently tagged products, apply the release inst
 per affected product. Read its settings under `products/<slug>/docs/agents/releases.md`. Resolve
 the version file, changelog, fragments and source paths relative to that product. Keep the
 repository root as the working directory. Single-product commands stay unchanged.
+For version baselines and audits, replace `v*` in tag queries with `<slug>/v*` and read
+`origin/main:products/<slug>/CHANGELOG.md`. Only sections above the first `## Before <name>`
+heading belong to this tag history.
 
 - For each affected product, write a distinct fragment and run the changelog check with
   `--product <slug> --require-fragment` even for shared changes. Relative `--source` checks

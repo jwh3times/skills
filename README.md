@@ -48,8 +48,12 @@ from `scripts/` here, each with its test:
 | `check-skills.mjs` | every repository | Fails when an installed skill differs from `skills-lock.json`, or the lock from the shared install commands. |
 | `guard.mjs` | every repository | A Claude Code hook, registered in `.claude/settings.json` by `sync-agents.mjs`: denies or asks before risky git commands and edits to generated files, warns about Windows shell hazards, and applies the repository's own rules from `docs/agents/guard.md`. |
 | `sync-main.mjs` | a repository with a private companion | Fast-forwards the checkout and the companion to `origin/main`, both or neither. |
-| `next-version.mjs`, `check-changelog.mjs` | a repository with a changelog | Print the version the next merge mints, and verify the changelog for that merge. |
-| `stamp-changelog.mjs` | a repository with `Scheme: stamp-on-tag`, beside the two above | Run by the tag workflow: turns each merge's `changelog.d/` fragments, or its PR title, into its dated section and tags the merge commit. |
+| `next-version.mjs`, `check-changelog.mjs` | a repository with a changelog | Predict the next version and verify the proposed changelog changes. |
+| `stamp-changelog.mjs` | a repository with `Scheme: stamp-on-tag`, beside the two above | The tag workflow writes a dated section for each release and tags its merge commit. |
+
+For independently released products, all three release scripts accept `--product <slug>`.
+See [the product release procedure](settings/releases.md#product-scoped-stamp-on-tag) for
+fragment checks, the first release baseline and tag names.
 
 To update another repository's checkout in one step, run `node scripts/consumer-sync.mjs <checkout>`
 from a clone of this repository. It first removes each skill this repository retired where the
