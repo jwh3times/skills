@@ -46,12 +46,14 @@ import { pathToFileURL } from "node:url";
 
 import {
   CATEGORY_ORDER,
+  currentChangelog,
   documentedVersions,
   isFragmentPath,
   parseFragment,
 } from "./check-changelog.mjs";
 import {
   computeNextVersion,
+  localTag,
   parseDeclaredVersion,
   refreshTags,
   releaseScope,
@@ -68,9 +70,11 @@ export function parseArgs(argv) {
     const argument = argv[index];
     if (argument === "--dry-run") {
       options.dryRun = true;
-    } else if (argument === "--baseline") {
-      options.baseline = argv[++index];
-      if (!/^[a-f0-9]{40}$/.test(options.baseline)) throw new Error("--baseline needs a full commit SHA.");
+    } else if (argument === "--baseline" || argument === "--dependency-merge") {
+      const sha = argv[++index];
+      if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error(`${argument} needs a full commit SHA.`);
+      if (argument === "--baseline") options.baseline = sha;
+      else (options.dependencies ??= new Set()).add(sha);
     } else if (argument === "--notes-dir") {
       const value = argv[index + 1];
       if (!value) throw new Error("--notes-dir requires a value.");
@@ -251,8 +255,8 @@ function readTags(root, namespace) {
   ]);
   for (const line of refs.split(/\r?\n/).filter(Boolean)) {
     const [ref, object, peeled] = line.split("\t");
-    if (!ref.startsWith(namespace)) continue;
-    const name = ref.slice(namespace.length);
+    const name = localTag(ref, namespace);
+    if (name === null) continue;
     names.push(name);
     if (/^v\d+\.\d+\.\d+$/.test(name)) tagged.add(peeled || object);
   }
@@ -286,14 +290,12 @@ function fragmentsAdded(root, sha, prefix) {
 }
 
 // Works out each untagged merge's version, date and section without changing anything.
-function dependencyMerge(root, sha, message, prefix) {
-  const botBranch = /^Merge pull request #\d+ from [^/\s]+\/dependabot\//.test(message);
-  const author = git(root, ["show", "-s", "--format=%an", sha]).trim();
-  if (!botBranch && author !== "dependabot[bot]") return false;
+function dependencyMerge(root, sha, dependencies, prefix) {
+  if (!dependencies.has(sha)) return false;
   return git(root, ["diff", "--name-only", `${sha}^1`, sha, "--", prefix]) !== "";
 }
 
-export function plan(root, scope = releaseScope(root, []), baseline) {
+export function plan(root, scope = releaseScope(root, []), { baseline, dependencies = new Set() } = {}) {
   const { prefix, namespace, dir } = scope;
   const { tagged, names } = readTags(root, namespace);
   if (baseline) {
@@ -305,7 +307,7 @@ export function plan(root, scope = releaseScope(root, []), baseline) {
   const releases = [];
   for (const { sha, message } of untaggedMerges(root, tagged)) {
     const files = fragmentsAdded(root, sha, prefix);
-    if (prefix && !files.length && !dependencyMerge(root, sha, message, prefix)) continue;
+    if (prefix && !files.length && !dependencyMerge(root, sha, dependencies, prefix)) continue;
     const parsed = files.flatMap((file) => {
       const text = git(root, ["show", `${sha}:${file}`]);
       const { categories, errors } = parseFragment(text);
@@ -332,7 +334,7 @@ export function main(argv, root = repositoryRoot) {
   const scope = releaseScope(root, argv);
   const options = parseArgs(scope.args);
   refreshTags(root);
-  const releases = plan(root, scope, options.baseline);
+  const releases = plan(root, scope, options);
   if (releases.length === 0) {
     console.error("stamp-changelog: every merge on main is tagged; nothing to stamp.");
     return 0;
@@ -342,7 +344,8 @@ export function main(argv, root = repositoryRoot) {
   const file = path.join(root, changelogPath);
   const changelog = readFileSync(file, "utf8");
   const sections = releases.map(renderSection).reverse();
-  const known = new Set(documentedVersions(changelog));
+  const current = currentChangelog(changelog, scope.prefix);
+  const known = new Set(documentedVersions(current));
   const clash = releases.find(({ version }) => known.has(version));
   if (clash) throw new Error(`CHANGELOG.md already has a [${clash.version}] section.`);
 

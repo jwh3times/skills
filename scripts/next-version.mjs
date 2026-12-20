@@ -104,8 +104,12 @@ export function releaseScope(root, argv) {
   return { args, dir: path.join(root, prefix), prefix, namespace: `${name}/` };
 }
 
+export function localTag(tag, namespace) {
+  return tag.startsWith(namespace) ? tag.slice(namespace.length) : null;
+}
+
 export function scopedTags(tags, namespace) {
-  return tags.filter((tag) => tag.startsWith(namespace)).map((tag) => tag.slice(namespace.length));
+  return tags.flatMap((tag) => localTag(tag, namespace) ?? []);
 }
 
 export function main(root = repositoryRoot, argv = []) {

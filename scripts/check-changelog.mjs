@@ -55,6 +55,10 @@ export function parseArgs(argv) {
   const options = { sources: [], base: null };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
+    if (argument === "--require-fragment") {
+      options.requireFragment = true;
+      continue;
+    }
     if (argument !== "--source" && argument !== "--base") {
       throw new Error(`Unknown argument: ${argument}`);
     }
@@ -319,6 +323,11 @@ function statusSince(root, base) {
   return entries;
 }
 
+// A product can restart at versions already recorded in its imported history.
+export function currentChangelog(changelog, prefix) {
+  return prefix ? changelog.split(/^## Before .+$/m, 1)[0] : changelog;
+}
+
 function checkStampOnTagRepository(root, changelog, options, { prefix, namespace }) {
   const base = options.base ?? mergeBase(root);
   const baseFile = git(root, ["show", `${base}:${prefix}${CHANGELOG}`]);
@@ -333,15 +342,19 @@ function checkStampOnTagRepository(root, changelog, options, { prefix, namespace
     .map(({ file }) => file);
   refreshTags(root);
   const tagged = releasedVersions(scopedTags(gitTags(root), namespace));
-  return checkStampOnTag({
-    changelog,
-    baseChangelog: baseFile.ok ? baseFile.stdout : null,
+  const errors = checkStampOnTag({
+    changelog: currentChangelog(changelog, prefix),
+    baseChangelog: baseFile.ok ? currentChangelog(baseFile.stdout, prefix) : null,
     changedFiles: changed.map(({ file }) => file),
     fragments,
     pending,
     sources: options.sources,
     tagged,
   });
+  if (options.requireFragment && !fragments.length && !errors.length) {
+    errors.push(`A release requires a new fragment in ${prefix}${FRAGMENT_DIR}/.`);
+  }
+  return errors;
 }
 
 export function main(argv, root = repositoryRoot) {

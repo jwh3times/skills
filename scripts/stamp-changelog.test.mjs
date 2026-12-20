@@ -176,7 +176,7 @@ function products(root) {
     const dir = path.join(root, "products", name);
     write(dir, "docs/agents/releases.md", "## Scheme\n\nstamp-on-tag\n\n## Version file\n\nVERSION\n");
     write(dir, "VERSION", "0.1.0\n");
-    write(dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## Before migration\n");
+    write(dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## Before migration\n\n## [0.1.0] - 2025-01-01\n");
   }
   git(root, "add", "-A");
   git(root, "commit", "-qm", "import");
@@ -200,6 +200,9 @@ test("product validation requires distinct fragments and scoped backfills", () =
   withRepository((root) => {
     const base = products(root);
     const validate = (product) => check(["--base", base, "--product", product, "--source", "src"], root);
+    write(root, "shared/brand.svg", "new");
+    const shared = ["--base", base, "--product", "beta", "--require-fragment"];
+    assert.equal(check(shared, root), 1);
     write(root, "products/alpha/src/a", "a");
     write(root, "products/beta/src/b", "b");
     write(root, "products/alpha/changelog.d/a.md", "### Added\n\n- Alpha.\n");
@@ -207,7 +210,9 @@ test("product validation requires distinct fragments and scoped backfills", () =
     assert.equal(validate("beta"), 1);
     write(root, "products/beta/changelog.d/b.md", "### Added\n\n- Beta.\n");
     assert.equal(validate("beta"), 0);
-    write(root, "products/beta/CHANGELOG.md", "# Changelog\n\n## [0.1.0] - 2026-12-20\n");
+    assert.equal(check(shared, root), 0);
+    write(root, "products/beta/CHANGELOG.md",
+      "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-20\n\n## Before migration\n\n## [0.1.0] - 2025-01-01\n");
     git(root, "tag", "alpha/v0.1.0");
     assert.equal(validate("beta"), 1);
     git(root, "tag", "beta/v0.1.0");
@@ -242,6 +247,7 @@ test("product stamping starts at the import boundary and resumes independently",
     assert.equal(readFileSync(path.join(notes, "alpha/v0.1.0.md"), "utf8"), "### Added\n\n- Alpha.\n");
     const beta = readFileSync(path.join(root, "products/beta/CHANGELOG.md"), "utf8");
     assert.match(beta, /- Beta\./);
+    assert.match(beta, /## Before migration\r?\n\r?\n## \[0\.1\.0\] - 2025-01-01/);
     assert.doesNotMatch(beta, /Alpha|Again/);
     assert.equal(git(root, "status", "--porcelain"), "");
   });
@@ -250,13 +256,13 @@ test("product stamping starts at the import boundary and resumes independently",
 test("product fallback routes only dependency merges touching the product", () => {
   withRepository((root, printed) => {
     const base = products(root);
-    mergePullRequest(root, 1, "docs/help", "Update help", { "products/alpha/help.md": "Help" });
+    mergePullRequest(root, 1, "dependabot/help", "Update help", { "products/alpha/help.md": "Help" });
     mergePullRequest(root, 2, "dependabot/npm/site", "Bump site", { "site/package.json": "{}" });
     const bump = mergePullRequest(root, 3, "dependabot/npm/tool", "Bump tool", {
       "products/beta/package-lock.json": "{}",
     });
     for (const product of ["alpha", "beta"]) {
-      main(["--product", product, "--baseline", base], root);
+      main(["--product", product, "--baseline", base, "--dependency-merge", bump], root);
     }
     assert.deepEqual(printed, [`beta/v0.1.0 ${bump}`]);
     assert.match(readFileSync(path.join(root, "products/beta/CHANGELOG.md"), "utf8"), /Bump .*tool/);
