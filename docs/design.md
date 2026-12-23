@@ -880,9 +880,10 @@ per-project install and the shared scripts are recorded under Architecture.
     - **Accident prevention, not a sandbox.** `scripts/guard.mjs` reads what a call says it will
       do: a light tokenizer (quotes, separators, redirects, heredocs, also inside `$(...)`, read
       as commands only when a shell reads them, `bash -c`, `eval`, `pwsh -Command`, `cmd /c`,
-      `cd`, `pushd`/`popd` and `git -C`), never a full shell parser. Text it cannot parse is cut
-      into rough statements, and one starting with a risky git or gh subcommand at most asks. A
-      command built to get past it gets past it.
+      `cd`, `pushd`/`popd` and `git -C`), which also follows lists, blocks, loops and subshells far
+      enough to know which `cd`s and assignments certainly ran, never a full shell parser. Text it
+      cannot parse is cut into rough statements, and one starting with a risky git or gh subcommand
+      at most asks. A command built to get past it gets past it.
     - **Deny the clearly wrong, ask the risky.** Denied, with the reason sent to the agent: edits
       under `.claude/skills/` or `.codex/agents/` where `sync-agents.mjs` generates them, under an
       `.agents/skills/<name>/` that `skills-lock.json` lists, or overlapping a shared block in
@@ -900,21 +901,29 @@ per-project install and the shared scripts are recorded under Architecture.
     - **It asks only when something could be lost** (2026-12-23, skills#253; the counts are in
       Decision 18). `git branch -D` asks when a branch it names holds commits that no
       remote-tracking ref reaches, naming each with its count, or when it cannot read or find one.
-      That is as of the last fetch: the guard never fetches, so a stale checkout errs toward
-      asking. A squash-merged branch asks once its remote branch is pruned, since no remote holds
-      its commits. A push that lands on `main` asks when it goes to the project the guard sits in,
+      That is as of the last fetch, since the guard never fetches. A squash-merged branch asks once
+      its remote branch is pruned, since no remote holds its commits. A prune in the same command
+      comes too late to count: `git fetch --prune && git branch -D x` passes when `x` was pushed,
+      accepted because asking there would bring back a prompt on every ordinary cleanup. A push that lands on `main` asks when it goes to the project the guard sits in,
       from any clone or worktree, comparing addresses as host, owner and name. It passes when it
       goes to another repository, such as a wiki or a companion, and asks when either address
-      cannot be compared (a local path, an SSH alias). Force-pushes and remote deletes are judged
-      whatever the destination. Git answers for the state before the command runs, so a command
-      that first commits, changes a remote or sets `GIT_DIR` asks.
+      cannot be compared: a local path, or an SSH host that differs where owner and name match,
+      since it may be an alias. Force-pushes and remote deletes are judged whatever the
+      destination. Git answers for the state before the command runs, so a push asks when the
+      command first changes a remote or sets `GIT_DIR`. A branch delete asks when the command first
+      moves a branch (`branch -f`, `switch -C`), or commits, merges, pulls or resets and then leaves
+      the branch it was on; still on it, git itself refuses the delete.
+    - **A `cd` that may not have run leaves the directory unknown** (skills#253), so what follows it
+      asks: one in a block, after `||`, after a command that may fail once that list ends, in a
+      function, or in a loop that moves again. A `cd` that runs is taken to work.
     - **A bash variable counts as its value only when that is certain** (skills#253): a plain
       assignment earlier in the same command, of literal text, `HOME` and other known variables,
       that surely ran in this shell. One in a block, after `||`, in a pipe, or after a command that
       may fail once that list ends, leaves the variable unknown; `eval`, `source`, a function or a
-      `case` make every variable unknown. A `cd` is taken to work, as when directories are tracked.
-      Known values meet every rule, so a protected path behind a variable is caught too. When it
-      was written, random scripts run in real bash never contradicted a value it claimed to know.
+      `case` make every variable unknown. Known values meet every rule, so a protected path behind a
+      variable is caught too. PowerShell variables are never read. As a one-off check when this was
+      written, with no script kept, random scripts run in real bash never contradicted a value or a
+      directory the guard claimed to know.
     - **Git calls share a time budget.** Claude Code kills the hook at 10 seconds, and a killed guard
       lets the call through, so past 8 seconds a question goes unanswered and the guard asks. A
       branch delete costs two calls however many branches it names.
@@ -1089,9 +1098,10 @@ per-project install and the shared scripts are recorded under Architecture.
       mistaken command merge past a red or missing check. A pull request held by a check that
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
-    the guard is built, skills#253 and Decision 13, and delivery runs are not). The user wants two ways of working: gating every phase, as today, and handing
-    over a planned batch that lands without them. The terms are in `GLOSSARY.md`. Two specs, the
-    guard first, since it helps both ways of working.
+    the guard is built, skills#253 and Decision 13, and delivery runs are not). The user wants two
+    ways of working: gating every phase, as today, and handing over a planned batch that lands
+    without them. The terms are in `GLOSSARY.md`. Two specs, the guard first, since it helps both
+    ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
       by starting it, `/deliver <spec or tickets>`, and ends with it. Rejected: a repository setting
       or a session mode, either of which stays on after it is forgotten.

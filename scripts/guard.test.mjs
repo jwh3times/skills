@@ -231,6 +231,9 @@ test("the project is the same however its address is written, and a wiki or a na
   ];
   // An SSH alias, a local path and an address no one can compare: any of them could be the project.
   const unreadable = ["github-work:me/project.git", "../elsewhere", "/srv/git/project.git", ".", "file:///srv/project.git", "C:/dev/project", "nowhere", "https://github.com/project", "https://github.com/me/%70roject", "$REMOTE", "\"$(cat remote.txt)\""];
+  // A second GitHub account's usual alias has a dot, so it reads like a host of its own.
+  unreadable.push("git@github.com-work:me/project.git", "ssh://git@github.com-work/me/project");
+  other.push("git@github.com-work:me/project-notes.git", "git@gitlab.com:you/project.git");
   for (const url of same) assert.deepEqual(rules(pushFrom("/repo", `git push ${url} main`)), ["A1"], url);
   for (const url of other) assert.equal(pushFrom("/repo", `git push ${url} main`), null, url);
   for (const url of unreadable) assert.deepEqual(rules(pushFrom("/repo", `git push ${url} main`)), ["A5"], url);
@@ -305,8 +308,10 @@ test("a destination the same command changes, or a config option could, is unrea
   }
   // The project's own address must be readable too, or nothing can be called different.
   assert.deepEqual(rules(pushFrom("/wiki", "git push", { "/wiki": REPOSITORIES["/wiki"] })), ["A5"]);
-  const alias = { ...REPOSITORIES, "/repo": { ...REPOSITORIES["/repo"], remote: remotes({ origin: "github-work:me/project.git" }) } };
-  assert.deepEqual(rules(pushFrom("/clone", "git push origin main", alias)), ["A5"]);
+  for (const origin of ["github-work:me/project.git", "git@github.com-work:me/project.git"]) {
+    const alias = { ...REPOSITORIES, "/repo": { ...REPOSITORIES["/repo"], remote: remotes({ origin }) } };
+    assert.deepEqual(rules(pushFrom("/clone", "git push origin main", alias)), ["A5"], origin);
+  }
   // Without an `origin`, any of its remotes could be the project.
   const forked = { ...REPOSITORIES, "/repo": { ...REPOSITORIES["/repo"], remote: remotes({ a: "https://github.com/you/fork", b: PROJECT }) } };
   assert.deepEqual(rules(pushFrom("/clone", "git push origin main", forked)), ["A1"]);
@@ -424,14 +429,30 @@ test("a branch the guard cannot read or find asks, and so does a git that does n
   assert.deepEqual(rules(bash("git branch -D one gone", { git: BRANCHES })), ["A3", "A5"]);
 });
 
-test("a branch delete asks when the same command first changes what the branch or the repository is", () => {
+// Git refuses to delete a branch that is checked out, so a commit matters once the command leaves it.
+test("a branch delete asks when the same command could first have put commits on the branch", () => {
+  const adding = ["git commit -am wip", "git merge --no-ff topic", "git pull origin topic", "git cherry-pick abc", "git revert HEAD", "git am p.patch", "git rebase topic", "git reset --hard abc"];
+  for (const add of adding) {
+    for (const leave of ["git switch main", "git checkout main"]) {
+      const command = `git switch merged && ${add} && ${leave} && git branch -D merged`;
+      assert.deepEqual(rules(bash(command, { git: { ...BRANCHES, status: "" } })), ["A5"], command);
+    }
+    // Still on that branch, git itself refuses to delete it.
+    assert.equal(bash(`${add}; git log -1; git branch -D merged`, { git: { ...BRANCHES, status: "" } }), null, add);
+  }
+  assert.deepEqual(rules(bash("git -C ../wt commit -am wip && git worktree remove ../wt && git branch -D merged", { git: BRANCHES })), ["A5"]);
+  // These move a branch that is not checked out.
+  for (const move of ["git update-ref refs/heads/merged abc", "git branch -f merged one", "git branch --force merged one", "git branch -M one merged", "git branch -m one merged", "git branch -C one merged", "git checkout -B merged one", "git switch -C merged one", "git switch --force-create merged one"]) {
+    assert.deepEqual(rules(bash(`${move} && git branch -D merged`, { git: { ...BRANCHES, status: "" } })), ["A5"], move);
+  }
+  // The ordinary cleanup after a merge, and one after a commit in a companion.
+  for (const cleanup of ["git switch main && git fetch --prune && git pull --ff-only", "git checkout main && git merge --ff-only origin/main", "git -C private commit -qm notes", "git switch main && git pull --ff-only && git switch -c next", "git branch -d -f merged"]) {
+    assert.equal(bash(`${cleanup} && git branch -D merged`, { git: BRANCHES }), null, cleanup);
+  }
+});
+
+test("a branch delete asks when git may be reading another repository", () => {
   for (const command of [
-    "git switch merged && git commit -am wip && git switch main && git branch -D merged",
-    "git cherry-pick abc && git branch -D merged",
-    "git revert HEAD && git branch -D merged",
-    "git am p.patch && git branch -D merged",
-    "git rebase main && git branch -D merged",
-    "git update-ref refs/heads/merged abc && git branch -D merged",
     "git --git-dir=/other/.git branch -D merged",
     "GIT_DIR=/other/.git git branch -D merged",
     "export GIT_DIR=/other/.git; git branch -D merged",
@@ -441,8 +462,24 @@ test("a branch delete asks when the same command first changes what the branch o
   ]) {
     assert.deepEqual(rules(bash(command, { git: BRANCHES })), ["A5"], command);
   }
-  // The ordinary cleanup after a merge creates no commit of its own.
-  assert.equal(bash("git switch main && git fetch --prune && git pull --ff-only && git branch -D merged", { git: BRANCHES }), null);
+});
+
+test("PowerShell: a branch or a push argument in parentheses is a value the guard cannot read", () => {
+  const ps = (command, git = BRANCHES) => rules(bash(command, { git, tool: "PowerShell" }));
+  for (const command of ["git branch -D (git branch --list 't*')", "git branch -D ($b)", 'git branch -D ("one")', "git branch -D merged ($other)", "git branch -D merged $b", "git branch -D @names"]) {
+    assert.deepEqual(ps(command), ["A5"], command);
+  }
+  assert.deepEqual(rules(bash("git branch -D", { git: BRANCHES })), ["A5"]);
+  assert.deepEqual(ps("git branch -D merged"), []);
+  assert.deepEqual(ps("(git branch -D one)"), ["A3"]);
+  assert.deepEqual(ps("if ($x) { git branch -D one }"), ["A3"]);
+  assert.deepEqual(ps("$out = (git push --force origin x)"), ["D5"]);
+  // An unread refspec may be the current branch, so on `main` it asks as a bare push does.
+  const on = (branch) => ({ ...REPOSITORIES["/repo"], "rev-parse": `${branch}\n` });
+  const push = (command, branch, tool = "PowerShell") => rules(bash(command, { gitIn: { "/repo": on(branch) }, tool }));
+  assert.deepEqual(push("git push origin (git branch --show-current)", "main"), ["A1"]);
+  assert.deepEqual(push('git push -u origin "$(git branch --show-current)"', "main", "Bash"), ["A1"]);
+  assert.deepEqual(push('git push -u origin "$(git branch --show-current)"', "feat/x", "Bash"), []);
 });
 
 test("git branch -d passes without a git call, and a forced delete of a remote-tracking ref asks", () => {
@@ -469,6 +506,7 @@ test("a delete naming many branches costs the same git calls as one, and stays f
     return ctx.calls.length;
   };
   assert.equal(calls(`git branch -D ${names.join(" ")}`), calls("git branch -D b0"));
+  assert.equal(calls("git branch -D b0; ".repeat(200)), calls("git branch -D b0"));
 });
 
 // --- Variables -----------------------------------------------------------------------------------
@@ -492,6 +530,7 @@ test("a variable set to a plain path earlier in the command is read as if it wer
     "cd /tmp && D=/wiki; git -C $D push",
     'D=/wiki; echo "$(git -C $D push)"',
     "D=/wiki; X=$(date); git -C $D push",
+    "D=/wiki; trap 'rm -rf x' EXIT; git -C $D push",
     "GO='-C /wiki'; git $GO push",
     "bash -c 'D=/wiki; git -C $D push'",
     'D=/wiki; bash -c "git -C $D push"',
@@ -563,6 +602,10 @@ test("a variable whose value is computed, conditional or set in a loop stays unk
     "D=/wiki & git -C $D push",
     "D=/wiki && sleep 1 & git -C $D push",
     "D=/wiki git -C $D push",
+    "env D=/wiki; git -C $D push",
+    "D=/wiki env; git -C $D push",
+    "sudo D=/wiki; git -C $D push",
+    "D=/wiki; trap 'D=/repo' DEBUG; git -C $D push",
     "D=/wiki; bash -c 'git -C $D push'",
     'bash -c "D=/wiki; git -C $D push"',
     "bash <<EOF\nD=/wiki; git -C $D push\nEOF\n",
@@ -628,6 +671,71 @@ test("git is not called once the time budget is spent", () => {
   const here = path.dirname(guardPath);
   assert.match(defaultContext({ gitBudget: Infinity }).git(here, ["--version"]), /^git version/);
   assert.equal(defaultContext({ gitBudget: 0 }).git(here, ["--version"]), null);
+});
+
+// --- A directory change that may not have happened -------------------------------------------------
+
+test("a cd that may have been skipped, or ran in a subshell, leaves the directory unknown", () => {
+  const unsure = [
+    "git pull && cd /wiki; git push origin main",
+    "git pull && cd /wiki || git push origin main",
+    'if [ -n "$CI" ]; then cd /wiki; fi; git push origin main',
+    "if test -f x; then cd /wiki; else git push origin main; fi",
+    "if test -f x; then :; elif cd /wiki; then :; else git push origin main; fi",
+    "false || cd /wiki; git push origin main",
+    "false || cd /wiki && git push origin main",
+    "false || { cd /wiki; }; git push origin main",
+    "f() { cd /wiki; }; git push origin main",
+    "f() { cd /repo; }; cd /wiki; f; git push origin main",
+    "cd /wiki & git push origin main",
+    "cd /wiki && sleep 1 & git push origin main",
+    "cd /wiki; for x in 1 2; do git push origin main; cd /repo; done",
+    "cd /wiki; for x in 1 2; do (git push origin main); cd /repo; done",
+    "case y in x) cd /wiki;; esac; git push origin main",
+    "(case y in x) cd /wiki;; esac; git push origin main)",
+    "case y in x) echo; cd /wiki;; esac; git push origin main",
+    "case y in (x) echo; cd /wiki;; esac; git push origin main",
+    "if test -f x; then cd /wiki; elif git push origin main; then :; fi",
+    "cd /wiki && (cd /repo) & git push origin main",
+    "cd /wiki; pushd /repo; pushd /wiki; test -f x && popd; popd; git push origin main",
+    "cd /wiki; eval 'cd /repo'; git push origin main",
+    "git pull && pushd /wiki; git push origin main",
+    "git pull && cd /wiki; (git push origin main)",
+    "git pull && cd /wiki; echo; git push origin main",
+  ];
+  for (const command of unsure) assert.deepEqual(rules(pushFrom("/repo", command)), ["A5"], command);
+  // In bash a piped `cd` moves only its own subshell, so the push is still the project's.
+  assert.deepEqual(rules(pushFrom("/repo", "cd /wiki | cat; git push origin main")), ["A1"]);
+  assert.deepEqual(rules(pushFrom("/repo", "echo x | cd /wiki; git push origin main")), ["A1"]);
+  for (const command of ["if ($x) { Set-Location /wiki }; git push origin main", "Set-Location /wiki; foreach ($r in 1, 2) { git push origin main; Set-Location /repo }"]) {
+    assert.deepEqual(rules(bash(command, { gitIn: REPOSITORIES, tool: "PowerShell" })), ["A5"], command);
+  }
+});
+
+test("a cd that certainly ran, or that the command depends on, still counts", () => {
+  const sure = [
+    "cd /wiki; git push origin main",
+    "cd /wiki && git push origin main",
+    "cd /wiki || exit 1; git push origin main",
+    "git status && cd /wiki && git push origin main",
+    "if test -d /wiki; then cd /wiki; git push origin main; fi",
+    "if cd /wiki; then git push origin main; fi",
+    "for x in 1 2; do cd /wiki; git push origin main; done",
+    "false || { cd /wiki; git push origin main; }",
+    "git pull && cd /repo; cd /wiki; git push origin main",
+    "git status; (test -f x && cd /repo; ls); cd /wiki; git push origin main",
+    "cd /wiki; (git pull && cd /repo; ls); git push origin main",
+    "cd /wiki; for x in 1 2; do (cd /repo; ls); git push origin main; done",
+    "f() { echo; }; cd /wiki; git push origin main",
+    "case x in x) cd /repo;; esac; cd /wiki && git push origin main",
+  ];
+  for (const command of sure) assert.equal(pushFrom("/repo", command), null, command);
+  for (const command of ["Set-Location /wiki; git push origin main", "if ($x) { Set-Location /wiki; git push origin main }", "Set-Location /wiki | Out-Null; git push origin main"]) {
+    assert.equal(bash(command, { gitIn: REPOSITORIES, tool: "PowerShell" }), null, command);
+  }
+  // The same tracking decides where the dirty check looks.
+  assert.deepEqual(rules(bash("test -f x && cd sub; git reset --hard", { git: CLEAN })), ["A5"]);
+  assert.equal(bash("cd sub; git reset --hard", { git: CLEAN }), null);
 });
 
 // --- Edits ---------------------------------------------------------------------------------------
@@ -1244,6 +1352,8 @@ test("the other text-scanning paths stay fast on long adversarial input", () => 
     ["variables", () => splitCommands(`echo ${"$a".repeat(n)}`)],
     ["assignments", () => bash(`${"D=/x; ".repeat(n / 4)}${"cd $D; ".repeat(10)}git push`)],
     ["assignments, then subshells", () => bash(`${Array.from({ length: n / 8 }, (_, i) => `D${i}=/x; `).join("")}${"(D=/x); ".repeat(n / 8)}`)],
+    ["loops that move", () => bash("for x in a; do cd /x; done; ".repeat(n / 20))],
+    ["PowerShell blocks that move", () => bash(`${"if ($x) { cd /x; ".repeat(n / 20)}${"} ".repeat(n / 20)}`, { tool: "PowerShell" })],
     ["loops one after another", () => bash("for x in a; do D=/x; done; ".repeat(n / 20))],
     ["nested loops", () => bash(`${"for x in a; do D=/x; ".repeat(n / 10)}${"done; ".repeat(n / 10)}`)],
     ["values that double", () => bash(`A=xxxxxxxxxx; ${"A=$A$A; ".repeat(60)}git -C $A push`)],
