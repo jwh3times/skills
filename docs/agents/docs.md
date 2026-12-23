@@ -9,6 +9,8 @@
   problem turns up.
 - `AGENTS.md` — durable rules for working in this repository. **When:** the layout, the build and
   check scripts, or a publishing rule changes; a consumer is added.
+- `GLOSSARY.md` — the terms of the development flow, definitions only. **When:** a term is settled,
+  renamed or dropped.
 - `docs/consumer-traps.md` — traps that hold across several consumers (setting up a consumer's
   CodeQL, required checks, ruleset and Dependabot, deployers and the stamp commit, `workflow_run`,
   rehearsals, sync pull requests, pnpm through a linked `node_modules`, Windows CI paths, merges

@@ -1066,6 +1066,70 @@ per-project install and the shared scripts are recorded under Architecture.
       an admin's, so a bypass would let `land` (which `dependabot` hands its merges to) or a
       mistaken command merge past a red or missing check. A pull request held by a check that
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
+18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23,
+    not built yet). The user wants two ways of working: gating every phase, as today, and handing
+    over a planned batch that lands without them. The terms are in `GLOSSARY.md`. Two specs, the
+    guard first, since it helps both ways of working.
+    - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
+      by starting it, `/deliver <spec or tickets>`, and ends with it. Rejected: a repository setting
+      or a session mode, either of which stays on after it is forgotten.
+    - **What a grant covers.** Tickets that already pass the ready gate, in one repository, listed
+      when the run starts; a ticket filed during the run waits for the user. Preflight reads every
+      ticket, orders them by blockers, asks everything in one batch, names the tickets likely to be
+      held, and starts without another confirmation when it has no question. The grant also covers
+      the companion commits a ticket's docs and follow-ups need, and minor version bumps on
+      evidence, even with `Ask before bumping: always`. A major bump not approved at preflight parks.
+    - **One ticket at a time**, each from a `main` that holds the last merge. A fresh subagent
+      implements the ticket and opens the PR; the main session lands it, since a subagent's merge is
+      refused (Decision 12). Parallel tickets were rejected for their conflicts, catch-ups and
+      competing versions.
+    - **What replaces the user's review.** A review by an agent that did not write the code,
+      `test-prover`, every check green, and every review comment, Copilot's included, fixed or
+      answered with a reason. An open disagreement about correctness or security parks the ticket.
+    - **Every "stop and ask" becomes one of four outcomes.** Fix and record, when the problem is in
+      the run's own PR and the ticket settles the answer. **Hold**, when the PR touches a path the
+      repository reserves. **Park**, for a product decision, a step only the user can take, or a fix
+      that failed twice; dependents park too. **Halt**, on a red `main`, a failed release or deploy,
+      two parks in a row for unrelated reasons, or a refused merge. A halt notifies the user where
+      the harness can and gives the revert command; it never reverts, because a revert deploys
+      again and does not undo a migration.
+    - **Merges that deploy are allowed; listed paths are held.** Five consumers migrate a production
+      database on merge (apexracers, magic-agenda, Nearcited, PressGolf, TirelessInvest), two of them
+      with no workflow that shows it. Each repository lists its held paths, migrations first, and
+      one with no list cannot start a run. The user can lift a hold for one run at preflight, never
+      a migration's. causet stays out: its owner approves every landing.
+    - **Interrupted runs** continue only on `/deliver resume`, typed by the user on the machine that
+      started them, after the tickets and PRs are read again. Ticket edits and comments count only
+      from the owner's account, read when that ticket starts; the repositories are public, so
+      anyone else's text is reported and never followed.
+    - **Unchanged:** no `--admin`, no force-push, no migration or deploy run by hand, no Dependabot
+      PR, no ruleset change.
+    - **The guard asks only when something could be lost.** Transcripts from 2026-11-24 to
+      2026-12-23 hold 880 hook prompts; the user approved 876, and the other four were refused
+      automatically. `git branch -D` was 360 of them, and 563 of the branches named had a merged PR,
+      none an open one. Pushes to `main` were 208, about 183 of them to wikis and companions, which
+      take no PR. So `git branch -D` asks only when the branch holds commits no remote has; a push to
+      `main` asks only in the project's own repository; a variable set in the same command is
+      resolved before the guard says it cannot tell. Discarding uncommitted work still asks: about 76
+      of those 94 prompts were one generated file that TirelessInvest tracked, and they ended when
+      it stopped on 2026-12-06. The denials stay as they are.
+    - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling.
+      valleys-at-ashebrook-hoa's own production hook does the same, and stops asking about commands
+      that only read local files or issues, or run npm scripts it can work out. It still asks for
+      deploys, migrations, secrets and queries on the live database, and starts asking for exports
+      of it.
+    - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
+      call through, so the guard is installed there too and a run refuses to start without it.
+    - **To prove before building `/deliver`,** in a scratch repository. That each harness allows the
+      merges: Claude Code's auto mode soft-denies merging a PR no human approved
+      (`claude auto-mode defaults`, "Merge Without Review"), so the user adds an `autoMode.allow`
+      entry to their own settings, and Codex's automatic reviewer documents nothing about merges.
+      That a Codex subagent can launch a reviewer; where it cannot, the main session does. A Claude
+      Code subagent can launch subagents and forked skills (tested 2026-12-23 with `ci-triage`, not
+      with `test-prover`). If merges are refused, the design comes back to the user.
+    - **Pilot: valleys-at-ashebrook-hoa**, once its hook is fixed. It holds migrations, its four UI
+      folders and the Worker's configuration; 22 of its last 46 PRs not from Dependabot touched UI
+      or migrations. The first run is three small docs tickets, the second has code changes.
 
 ## Convergence
 
