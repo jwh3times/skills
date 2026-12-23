@@ -1115,9 +1115,9 @@ per-project install and the shared scripts are recorded under Architecture.
       it stopped on 2026-12-06. The denials stay as they are.
     - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling.
       valleys-at-ashebrook-hoa's own production hook does the same, and stops asking about commands
-      that only read local files or issues, list pending migrations, or run npm scripts it can
-      work out. It still asks for deploys, migrations, secrets and queries on the live database, and
-      starts asking for exports of it.
+      that only read local files or issues, or run npm scripts it can work out. It still asks for
+      deploys, migrations, secrets and queries on the live database, and starts asking for exports
+      of it.
     - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
       call through, so the guard is installed there too and a run refuses to start without it.
     - **To prove before building `/deliver`,** in a scratch repository. That each harness allows the
