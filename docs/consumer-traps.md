@@ -126,6 +126,12 @@ behavior, so it holds for every new consumer.
   and magic-agenda#763 lost #146's doc fixes within hours); it survives only while a sync would
   change nothing in the consumer. An edit a sync makes necessary in a consumer's own files goes in
   a PR of its own.
+- **Contact data in a copied file.** valleys-at-ashebrook-hoa's `lint:fixtures` rejects, in every
+  tracked file, an email address or phone number that could be real, so a test address in a script
+  here can turn its sync pull request red (skills#258). An address takes a reserved name
+  (`example.com`, `.test`, `.example`, `.invalid`, `.localhost`) or is `git@github.com`; any other
+  `user@host.tld` fails, an SSH clone address included. A phone number takes area code or exchange
+  555. `npm run check` here has no such rule.
 - **Whitespace.** causet checks whitespace on every file it carries from here, so skills CI runs
   `git diff --check` over the whole tree.
 - **Windows CI paths.** On GitHub's Windows runners the temporary folder is an 8.3 short path
