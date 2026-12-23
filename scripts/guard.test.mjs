@@ -209,6 +209,16 @@ test("a push to main asks only when it lands on the project the guard sits in", 
   assert.equal(pushFrom("/repo", "git push wiki master"), null);
 });
 
+test("a push to main asks when the project's own remote is missing, or fetches and pushes elsewhere", () => {
+  const project = (remote) => ({ ...REPOSITORIES, "/repo": { ...REPOSITORIES["/repo"], remote } });
+  assert.deepEqual(rules(pushFrom("/clone", "git push origin main", project(""))), ["A5"]);
+  // A fork that pushes elsewhere than it fetches from: both are the project's.
+  const split = project(remotes({ origin: [PROJECT, "https://github.com/me/fork.git"] }));
+  assert.deepEqual(rules(pushFrom("/clone", "git push origin main", split)), ["A1"]);
+  assert.deepEqual(rules(pushFrom("/wiki", "git push https://github.com/me/fork.git main", split)), ["A1"]);
+  assert.equal(pushFrom("/wiki", "git push origin main", split), null);
+});
+
 test("the project is the same however its address is written, and a wiki or a namesake is not", () => {
   const same = [
     "https://github.com/me/project",
@@ -671,6 +681,8 @@ test("git is not called once the time budget is spent", () => {
   const here = path.dirname(guardPath);
   assert.match(defaultContext({ gitBudget: Infinity }).git(here, ["--version"]), /^git version/);
   assert.equal(defaultContext({ gitBudget: 0 }).git(here, ["--version"]), null);
+  // The budget runs from the process's start, so one as long as the process has run is spent.
+  assert.equal(defaultContext({ gitBudget: performance.now() }).git(here, ["--version"]), null);
 });
 
 // --- A directory change that may not have happened -------------------------------------------------

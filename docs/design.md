@@ -900,22 +900,26 @@ per-project install and the shared scripts are recorded under Architecture.
       skills#92), whose commands then meet the git rules, `-C` included.
     - **It asks only when something could be lost** (2026-12-23, skills#253; the counts are in
       Decision 18). `git branch -D` asks when a branch it names holds commits that no
-      remote-tracking ref reaches, naming each with its count, or when it cannot read or find one.
-      That is as of the last fetch, since the guard never fetches. A squash-merged branch asks once
-      its remote branch is pruned, since no remote holds its commits. A prune in the same command
-      comes too late to count: `git fetch --prune && git branch -D x` passes when `x` was pushed,
-      accepted because asking there would bring back a prompt on every ordinary cleanup. A push that lands on `main` asks when it goes to the project the guard sits in,
-      from any clone or worktree, comparing addresses as host, owner and name. It passes when it
-      goes to another repository, such as a wiki or a companion, and asks when either address
-      cannot be compared: a local path, or an SSH host that differs where owner and name match,
-      since it may be an alias. Force-pushes and remote deletes are judged whatever the
-      destination. Git answers for the state before the command runs, so a push asks when the
-      command first changes a remote or sets `GIT_DIR`. A branch delete asks when the command first
-      moves a branch (`branch -f`, `switch -C`), or commits, merges, pulls or resets and then leaves
-      the branch it was on; still on it, git itself refuses the delete.
-    - **A `cd` that may not have run leaves the directory unknown** (skills#253), so what follows it
-      asks: one in a block, after `||`, after a command that may fail once that list ends, in a
-      function, or in a loop that moves again. A `cd` that runs is taken to work.
+      remote-tracking ref reaches, naming the first ten with their counts, or when it cannot read or
+      find one. That is as of the last fetch, since the guard never fetches. Deleting a
+      remote-tracking ref (`-D -r`) always asks, since this check relies on them. A squash-merged
+      branch asks once its remote branch is pruned, since no remote holds its commits. A prune in
+      the same command comes too late to count: `git fetch --prune && git branch -D x` passes when
+      `x` was pushed, accepted because asking there would bring back a prompt on every ordinary
+      cleanup. A push that lands on `main` asks when it goes to the project the guard sits in, from
+      any clone or worktree, comparing addresses as host, owner and name. It passes when it goes to
+      another repository, such as a wiki or a companion, and asks when either address cannot be
+      compared: a local path, or an SSH host that differs where owner and name match, since it may
+      be an alias. Force-pushes and remote deletes are judged whatever the destination. Git answers
+      for the state before the command runs, so a push to `main` also asks when the command first
+      changes a remote, and both it and a branch delete ask when the command points git at another
+      repository (`GIT_DIR`, `--git-dir`). A branch delete asks too when the command first moves a
+      branch (`branch -f`, `switch -C`), or commits, merges, pulls or resets and then leaves the
+      branch it was on; still on it, git itself refuses the delete.
+    - **A `cd` that may not have run leaves the directory unknown** (skills#253), so a check that
+      needs the directory asks: after a block that holds one, after one behind `||`, after one
+      behind a command that may fail once that list ends, after a function that holds one, or in a
+      loop that moves again. A `cd` that runs is taken to work.
     - **A bash variable counts as its value only when that is certain** (skills#253): a plain
       assignment earlier in the same command, of literal text, `HOME` and other known variables,
       that surely ran in this shell. One in a block, after `||`, in a pipe, or after a command that
@@ -1007,13 +1011,12 @@ per-project install and the shared scripts are recorded under Architecture.
       that leaves any is an `error`. With `--port`, a run first checks each port its servers
       need over IPv4 and IPv6 loopback, and when one is taken it writes nothing, runs nothing and
       returns an `error` naming it in `portsInUse` (#215): it never stops what holds the port.
-      It never
-      runs `git checkout --`, `restore`, `stash`, `reset` or `clean`: the guard (Decision 13)
-      asks before those on a dirty tree, and in the live checkout they would discard the work
-      under proof. It refuses a checkout's main worktree. The `mattpocock/skills` `/implement` and
-      `/code-review` are snapshots and stay unedited: the shared development-flow block tells the
-      agent to run `/test-prover` before `/implement` commits and in `/code-review`, and `ship`
-      runs it when a branch adds tests.
+      It never runs `git checkout --`, `restore`, `stash`, `reset` or `clean`: in the live checkout
+      they would discard or move the work under proof, and on a dirty tree the guard (Decision 13)
+      asks before all of them but `stash` and a `reset` without `--hard`. It refuses a checkout's
+      main worktree. The `mattpocock/skills` `/implement` and `/code-review` are snapshots and stay
+      unedited: the shared development-flow block tells the agent to run `/test-prover` before
+      `/implement` commits and in `/code-review`, and `ship` runs it when a branch adds tests.
     - **`ci-triage`** reads over REST first, since a cloud run answers GraphQL with 403 (Decision
       12), and uses `land.mjs pr` only when it answers. It reads the failing step before the log,
       matches the error against the `Guide`'s known reds, and compares with another attempt on
