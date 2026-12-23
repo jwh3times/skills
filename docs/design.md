@@ -887,8 +887,9 @@ per-project install and the shared scripts are recorded under Architecture.
       under `.claude/skills/` or `.codex/agents/` where `sync-agents.mjs` generates them, under an
       `.agents/skills/<name>/` that `skills-lock.json` lists, or overlapping a shared block in
       `AGENTS.md`; a force-push; `gh pr merge` with `--admin`, `--squash`, `--rebase` or `--auto`.
-      Asked: a push landing on `main`, a remote delete, `git branch -D`, `git clean -x`, and the
-      commands that discard work (`checkout` of paths, `restore`, `reset --hard`,
+      Asked: a push landing on the project's own `main`, a remote delete, a `git branch -D` that
+      loses commits (both narrowed in skills#253, below), `git clean -x`, and the commands that
+      discard work (`checkout` of paths, `restore`, `reset --hard`,
       `switch --discard-changes`, `clean`) only when `git status` shows work to lose; and any
       directory or git state it cannot read. In a cloud routine or a headless run nobody answers,
       so ask means denied there. Windows Bash hazards (`node -e` with a backslash, long heredocs,
@@ -896,6 +897,27 @@ per-project install and the shared scripts are recorded under Architecture.
       a file just written holds a NUL byte. Each repository adds rules in `docs/agents/guard.md`
       (the `guard` catalog), and names there the wrappers that run Git for it (`Git wrappers`,
       skills#92), whose commands then meet the git rules, `-C` included.
+    - **It asks only when something could be lost** (2026-12-23, skills#253; the counts are in
+      Decision 18). `git branch -D` asks when a branch it names holds commits that no
+      remote-tracking ref reaches, naming each with its count, or when it cannot read or find one.
+      That is as of the last fetch: the guard never fetches, so a stale checkout errs toward
+      asking. A squash-merged branch asks once its remote branch is pruned, since no remote holds
+      its commits. A push that lands on `main` asks when it goes to the project the guard sits in,
+      from any clone or worktree, comparing addresses as host, owner and name. It passes when it
+      goes to another repository, such as a wiki or a companion, and asks when either address
+      cannot be compared (a local path, an SSH alias). Force-pushes and remote deletes are judged
+      whatever the destination. Git answers for the state before the command runs, so a command
+      that first commits, changes a remote or sets `GIT_DIR` asks.
+    - **A bash variable counts as its value only when that is certain** (skills#253): a plain
+      assignment earlier in the same command, of literal text, `HOME` and other known variables,
+      that surely ran in this shell. One in a block, after `||`, in a pipe, or after a command that
+      may fail once that list ends, leaves the variable unknown; `eval`, `source`, a function or a
+      `case` make every variable unknown. A `cd` is taken to work, as when directories are tracked.
+      Known values meet every rule, so a protected path behind a variable is caught too. When it
+      was written, random scripts run in real bash never contradicted a value it claimed to know.
+    - **Git calls share a time budget.** Claude Code kills the hook at 10 seconds, and a killed guard
+      lets the call through, so past 8 seconds a question goes unanswered and the guard asks. A
+      branch delete costs two calls however many branches it names.
     - **An internal error asks; nothing blocks on failure.** A guard that throws asks with
       "guard failed: ..." and exits 0, and `onFailure` stays unset, so a guard that cannot start
       lets the call through. A broken guard costs prompts, never a locked-out session. A malformed
@@ -1066,8 +1088,8 @@ per-project install and the shared scripts are recorded under Architecture.
       an admin's, so a bypass would let `land` (which `dependabot` hands its merges to) or a
       mistaken command merge past a red or missing check. A pull request held by a check that
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
-18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23,
-    not built yet). The user wants two ways of working: gating every phase, as today, and handing
+18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
+    the guard is built, skills#253 and Decision 13, and delivery runs are not). The user wants two ways of working: gating every phase, as today, and handing
     over a planned batch that lands without them. The terms are in `GLOSSARY.md`. Two specs, the
     guard first, since it helps both ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**

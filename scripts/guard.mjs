@@ -35,6 +35,10 @@ const SHELL_TOOLS = new Map([
 ]);
 const MAIN_BRANCHES = new Set(["main", "master"]);
 const GIT_TIMEOUT_MS = 3000;
+// Every git call together, counted from the guard's start. The hook is killed at 10 seconds, and a
+// killed guard lets the call through; past this, a question goes unanswered and the guard asks.
+const GIT_BUDGET_MS = 8000;
+const GIT_MAX_OUTPUT = 64 * 1024 * 1024;
 
 export class ParseError extends Error {}
 
@@ -130,6 +134,9 @@ function readHeredocBodies(text, i, heredocs) {
 const HEREDOC_START = /<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s;&|<>()'"]+))/y;
 const FD_NUMBER = /\d+|-/y;
 const VARIABLE = /\$(?:[\w:]+|[@*#?$!^-])/y;
+const BASH_VARIABLE = /\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/y;
+// Arithmetic that sets a variable: `$((n++))`, `$((n = 5))`.
+const ARITHMETIC_SETS = /\+\+|--|(?:^|[^=<>!])=(?!=)/;
 
 function execAt(pattern, text, index) {
   pattern.lastIndex = index;
@@ -181,7 +188,9 @@ function nextId(ids) {
 
 // Splits a script into raw simple commands: words with quotes removed (a word built from `$x` or
 // a substitution is `dynamic`), the text each came from, the subshell group it runs in, its
-// heredocs and here-strings, and the substitutions inside it, still unparsed.
+// heredocs and here-strings, and the substitutions inside it, still unparsed. For `Variables`, each
+// word also keeps its `parts` (literal text, quoted or not, and named variables), and each command
+// the operators read `before` it and the one right `after` it.
 function lex(text, shell, group, ids) {
   const ps = shell === "powershell";
   const commands = [];
@@ -191,16 +200,29 @@ function lex(text, shell, group, ids) {
   let cmd = null;
   let word = null;
   let redirect = null;
+  let operators = [];
 
   const begin = () => {
-    cmd ??= { words: [], start: i, end: i, group: [...groups], heredocs: [], herestrings: [], nested: [], writes: [] };
+    if (cmd) return;
+    cmd = { words: [], start: i, end: i, group: [...groups], heredocs: [], herestrings: [], nested: [], writes: [], before: operators, after: null, setsAny: false };
+    operators = [];
   };
-  const append = (s, dynamic = false) => {
+  const operator = (op) => {
+    const last = commands.at(-1);
+    if (last && operators.length === 0) last.after = op;
+    // A line break right after `&&`, `||` or `|` continues the list.
+    if (op !== "\n" || !["&&", "||", "|"].includes(operators.at(-1))) operators.push(op);
+  };
+  const append = (s, { dynamic = false, quoted = false, name = null, inexact = false } = {}) => {
     begin();
-    word ??= { text: "", dynamic: false };
+    word ??= { text: "", dynamic: false, parts: [] };
     word.text += s;
     if (dynamic) word.dynamic = true;
+    const last = word.parts.at(-1);
+    if (last && !dynamic && !last.dynamic && last.quoted === quoted && last.inexact === inexact) last.text += s;
+    else word.parts.push({ text: s, dynamic, quoted, name, inexact });
   };
+  const literal = (s) => append(s, { quoted: true });
   const endWord = () => {
     if (word === null) return;
     if (redirect === "herestring") cmd.herestrings.push(word.text);
@@ -225,7 +247,8 @@ function lex(text, shell, group, ids) {
   const nested = (from, to, raw) => {
     begin();
     cmd.nested.push(text.slice(from, to));
-    append(raw, true);
+    if (!ps && raw.startsWith("$((") && ARITHMETIC_SETS.test(raw)) cmd.setsAny = true;
+    append(raw, { dynamic: true });
   };
   const readHeredocs = () => {
     i = readHeredocBodies(text, i, pending);
@@ -263,11 +286,11 @@ function lex(text, shell, group, ids) {
     if (c === (ps ? "`" : "\\")) {
       if (next === "\n" || (next === "\r" && text[i + 2] === "\n")) i += next === "\n" ? 2 : 3;
       else {
-        if (next !== undefined) append(next);
+        if (next !== undefined) literal(next);
         i += 2;
       }
     } else if (c === "'") {
-      append("");
+      literal("");
       let j = i + 1;
       let s = "";
       for (;;) {
@@ -282,7 +305,7 @@ function lex(text, shell, group, ids) {
           break;
         }
       }
-      append(s);
+      literal(s);
     } else if (!ps && c === "$" && next === "'") {
       let j = i + 2;
       let s = "";
@@ -291,22 +314,22 @@ function lex(text, shell, group, ids) {
         j += text[j] === "\\" ? 2 : 1;
       }
       if (j >= text.length) throw new ParseError("unterminated $' quote");
-      append(s);
+      append(s, { quoted: true, inexact: s.includes("\\") }); // its escapes stay as written
       i = j + 1;
     } else if (c === '"') {
-      append("");
+      literal("");
       let j = i + 1;
       for (;;) {
         if (j >= text.length) throw new ParseError("unterminated double quote");
         const ch = text[j];
         if (ch === '"' && !(ps && text[j + 1] === '"')) break;
         if (ch === '"') {
-          append('"');
+          literal('"');
           j += 2;
         } else if (ch === (ps ? "`" : "\\")) {
           const nx = text[j + 1] ?? "";
-          if (ps || '$`"\\\n'.includes(nx)) append(nx === "\n" ? "" : nx);
-          else append(`\\${nx}`);
+          if (ps || '$`"\\\n'.includes(nx)) literal(nx === "\n" ? "" : nx);
+          else literal(`\\${nx}`);
           j += 2;
         } else if (ch === "$" && text[j + 1] === "(") {
           const close = scanClose(text, j + 2, "(", ")", shell);
@@ -318,8 +341,10 @@ function lex(text, shell, group, ids) {
           nested(j + 1, close, text.slice(j, close + 1));
           j = close + 1;
         } else {
-          append(ch, ch === "$" && /[\w{@*#?$!:]/.test(text[j + 1] ?? ""));
-          j += 1;
+          const variable = !ps && ch === "$" ? execAt(BASH_VARIABLE, text, j) : null;
+          if (variable) append(variable[0], { dynamic: true, quoted: true, name: variable[1] ?? variable[2] });
+          else append(ch, { quoted: true, dynamic: ch === "$" && /[\w{@*#?$!:]/.test(text[j + 1] ?? "") });
+          j += variable ? variable[0].length : 1;
         }
       }
       i = j + 1;
@@ -337,13 +362,17 @@ function lex(text, shell, group, ids) {
       if (close < 0) throw new ParseError("unterminated backtick");
       nested(i + 1, close, text.slice(i, close + 1));
       i = close + 1;
+    } else if (!ps && c === "$" && execAt(BASH_VARIABLE, text, i)) {
+      const [whole, bare, braced] = execAt(BASH_VARIABLE, text, i);
+      append(whole, { dynamic: true, name: bare ?? braced });
+      i += whole.length;
     } else if (c === "$" && next === "{") {
       const close = scanClose(text, i + 2, "{", "}", shell);
-      append(text.slice(i, close + 1), true);
+      append(text.slice(i, close + 1), { dynamic: true });
       i = close + 1;
     } else if (c === "$" && /[\w@*#?$!:^-]/.test(next ?? "")) {
       const name = execAt(VARIABLE, text, i)[0];
-      append(name, true);
+      append(name, { dynamic: true });
       i += name.length;
     } else if (c === "#" && word === null) {
       const end = text.indexOf("\n", i);
@@ -357,13 +386,16 @@ function lex(text, shell, group, ids) {
       i += 1;
     } else if (c === "\n") {
       endCommand();
+      operator("\n");
       i += 1;
       if (pending.length) readHeredocs();
     } else if (c === ";") {
       endCommand();
+      operator(";");
       i += 1;
     } else if (c === "&" && next === "&") {
       endCommand();
+      operator("&&");
       i += 2;
     } else if (!ps && c === "&" && next === ">") {
       endWord();
@@ -373,10 +405,12 @@ function lex(text, shell, group, ids) {
       if (ps && cmd === null) i += 1;
       else {
         endCommand();
+        operator("&");
         i += 1;
       }
     } else if (c === "|") {
       endCommand();
+      operator(next === "|" ? "||" : "|");
       i += next === "|" || (!ps && next === "&") ? 2 : 1;
     } else if (!ps && (c === "<" || c === ">") && next === "(") {
       const close = scanClose(text, i + 2, "(", ")", shell);
@@ -389,15 +423,20 @@ function lex(text, shell, group, ids) {
       i = readRedirect();
     } else if (!ps && c === "(" && word?.text.endsWith("=")) {
       const close = scanClose(text, i + 1, "(", ")", shell);
-      append(text.slice(i, close + 1));
+      append(text.slice(i, close + 1), { dynamic: true }); // an array
       i = close + 1;
     } else if (c === "(" || c === ")") {
+      // A `(` after a word opens a function's body or a pattern, and `((` is arithmetic.
+      const opaque = c === "(" && (cmd !== null || next === "(");
       endCommand();
+      if (opaque) operator("opaque");
+      operator(c);
       if (!ps && c === "(") groups.push(nextId(ids));
       else if (!ps && groups.length > group.length) groups.pop();
       i += 1;
     } else if ((c === "{" || c === "}") && word === null && (ps || next === undefined || /[\s;]/.test(next))) {
       endCommand();
+      operator(c);
       i += 1;
     } else {
       append(c);
@@ -422,10 +461,14 @@ const ASSIGNMENT = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/;
 const RESERVED = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "time"]);
 
 // Drops what runs a command rather than being it: `VAR=x`, `env`, `sudo`, `command`, `exec`...
+// `moved` is true when a prefix runs the command in another directory (`env -C`, `sudo -D`).
 function stripPrefixes(words) {
   let i = 0;
+  let moved = false;
   const flagsThen = (withValue) => {
-    while (i < words.length && words[i].text.startsWith("-")) i += withValue.test(words[i].text) ? 2 : 1;
+    for (; i < words.length && words[i].text.startsWith("-"); i += withValue.test(words[i].text) ? 2 : 1) {
+      if (/^(-D|--chdir(=.*)?)$/.test(words[i].text)) moved = true;
+    }
   };
   while (i < words.length) {
     const text = words[i].text;
@@ -434,6 +477,7 @@ function stripPrefixes(words) {
     else if (program === "env") {
       i += 1;
       while (i < words.length && (words[i].text.startsWith("-") || ASSIGNMENT.test(words[i].text))) {
+        if (/^(-C|--chdir(=.*)?)/.test(words[i].text)) moved = true;
         i += /^(-u|--unset|-C|--chdir|-S|--split-string)$/.test(words[i].text) ? 2 : 1;
       }
     } else if (program === "sudo" || program === "doas") {
@@ -448,7 +492,277 @@ function stripPrefixes(words) {
       i += 1;
     } else break;
   }
-  return words.slice(i);
+  return { words: words.slice(i), moved };
+}
+
+// --- Variables -----------------------------------------------------------------------------------
+
+// All the text variables may add to one command; past it they are unknown, so values that double
+// (`A=$A$A`) cannot grow without end.
+const MAX_EXPANSION = 256 * 1024;
+const LOOPS = new Set(["for", "select", "while", "until"]);
+const BLOCKS = new Set([...LOOPS, "if"]);
+const BLOCK_ENDS = new Set(["done", "fi"]);
+// Builtins that set the variables they name, and those after which a name no longer takes a plain
+// value (`declare -l`, `readonly`).
+const SETTERS = new Set(["read", "mapfile", "readarray", "unset", "getopts", "let", "printf", "wait"]);
+const DECLARERS = new Set(["declare", "typeset", "local", "readonly"]);
+const RUNS_HERE = new Set(["eval", "source", "."]);
+// Variables bash changes by itself.
+const SHELL_SET = new Set(["PWD", "OLDPWD", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "REPLY", "OPTARG", "OPTIND", "_"]);
+
+// `NAME=value` as its name and the value's parts (null for `NAME+=`, `NAME[0]=`), or null when the
+// word is not an assignment: bash takes one only from an unquoted name.
+function assignmentOf(word) {
+  const [first, ...others] = word.parts ?? [];
+  if (!first || first.quoted || first.dynamic) return null;
+  const match = ASSIGNMENT.exec(first.text);
+  if (!match) return null;
+  const name = /^\w+/.exec(match[0])[0];
+  const plain = match[0] === `${name}=`;
+  return { name, parts: plain ? [{ ...first, text: first.text.slice(match[0].length) }, ...others] : null };
+}
+
+const isKeyword = (word) => word.parts?.length === 1 && !word.parts[0].quoted && !word.parts[0].dynamic;
+
+// What a bash script's variables are known to hold at each command, read in order. A value is known
+// only from a plain assignment that certainly ran, of literal text, `HOME` and other known variables;
+// everything else makes the variable unknown, so the guard never guesses. Changes go on an undo log,
+// which a subshell's end rolls back, so any number of subshells costs linear time.
+class Variables {
+  constructor(home) {
+    this.known = new Map(home ? [["HOME", slashes(home)]] : []);
+    this.off = false; // in another shell's script, whose variables this one has partly filled in
+    this.lost = false; // for good, once a function, a `case` or `IFS` puts values past following
+    this.undo = [];
+    this.fixed = new Set(); // names that never take a plain value again
+    this.left = MAX_EXPANSION;
+  }
+
+  mark() {
+    return this.undo.length;
+  }
+
+  rollback(mark) {
+    while (this.undo.length > mark) this.undo.pop()();
+  }
+
+  set(name, value) {
+    if (name === "IFS") this.lost = true; // it changes how values split
+    const map = this.known;
+    const old = map.get(name);
+    const known = value !== null && !this.off && !this.lost && !this.fixed.has(name) && !SHELL_SET.has(name);
+    if (!known && old === undefined) return;
+    this.undo.push(() => (old === undefined ? map.delete(name) : map.set(name, old)));
+    if (known) map.set(name, value);
+    else map.delete(name);
+  }
+
+  forgetAll({ off = false } = {}) {
+    const { known, off: wasOff } = this;
+    this.undo.push(() => {
+      this.known = known;
+      this.off = wasOff;
+    });
+    this.known = new Map();
+    this.off ||= off;
+  }
+
+  lookup(part) {
+    const value = part.name === null || this.lost ? undefined : this.known.get(part.name);
+    if (value === undefined || value.length > this.left) return undefined;
+    this.left -= value.length;
+    return value;
+  }
+
+  // The value an assignment gives, or null when it is unknown. An empty one counts as unknown.
+  valueOf(parts) {
+    if (parts === null) return null;
+    let value = "";
+    for (const [i, part] of parts.entries()) {
+      let text = part.dynamic ? this.lookup(part) : part.text;
+      if (text === undefined || part.inexact) return null;
+      if (i === 0 && !part.quoted && !part.dynamic && /^~(\/|$)/.test(text)) {
+        const home = this.known.get("HOME");
+        if (home === undefined) return null;
+        text = home + text.slice(1);
+      }
+      value += text;
+    }
+    return value === "" || value.startsWith("~") || value.includes(":~") ? null : value;
+  }
+
+  // A word as the command receives it, with known variables written out: several words when an
+  // unquoted value holds spaces. One of unknown value stays as written, and `dynamic`.
+  expand(word, { split = true } = {}) {
+    if (!word.parts?.some((part) => part.name !== null)) return [word];
+    const words = [];
+    let current = null;
+    const add = (text, dynamic) => {
+      current ??= { text: "", dynamic: false };
+      current.text += text;
+      current.dynamic ||= dynamic;
+    };
+    for (const part of word.parts) {
+      const value = part.dynamic ? this.lookup(part) : undefined;
+      if (value === undefined) add(part.text, part.dynamic);
+      else if (part.quoted || !split) add(value, false);
+      else {
+        for (const [i, piece] of value.split(/[ \t\n]+/).entries()) {
+          if (i > 0 && current) {
+            words.push(current);
+            current = null;
+          }
+          if (piece) add(piece, false);
+        }
+      }
+    }
+    if (current) words.push(current);
+    return words;
+  }
+}
+
+// What one command does to variables, read from its words as written: the assignments it makes, the
+// names it sets to something unknown, whether it could set `any`, and whether what follows is `lost`.
+function variableEffects(raw) {
+  const { words } = stripPrefixes(raw.words);
+  const program = words.length ? programName(words[0].text) : "";
+  const args = words.slice(1);
+  const none = { program, assigns: [], sets: [], any: raw.setsAny, lost: program === "case" || program === "function" };
+  if (words.length === 0) return { ...none, assigns: raw.words.map(assignmentOf).filter(Boolean) };
+  if (program === "export") {
+    return { ...none, together: true, assigns: args.map(assignmentOf).filter(Boolean), any: none.any || args.some((arg) => arg.dynamic && !assignmentOf(arg)) };
+  }
+  if (program === "for" || program === "select") return { ...none, sets: args.slice(0, 1).map((arg) => arg.text) };
+  if (RUNS_HERE.has(program)) return { ...none, any: true };
+  if (!SETTERS.has(program) && !DECLARERS.has(program)) return none;
+  // Every name in the arguments: too many is harmless. `read -aLIST` names one inside an option.
+  const named = program === "printf" ? args.filter((arg, i) => arg.text.startsWith("-v") || args[i - 1]?.text === "-v") : args;
+  const sets = named.flatMap((arg) => [...(arg.text.match(/[A-Za-z_]\w*/g) ?? []), ...(arg.text.startsWith("-") ? [arg.text.slice(2)] : [])]);
+  return { ...none, sets, fixes: DECLARERS.has(program), any: none.any || named.some((arg) => arg.dynamic && !assignmentOf(arg)) };
+}
+
+// The shell keywords a command starts with (`do`, `if`, `then`...).
+function leadingKeywords(raw) {
+  const found = [];
+  for (const word of raw.words) {
+    if (!isKeyword(word) || !(RESERVED.has(word.text) || BLOCKS.has(word.text) || BLOCK_ENDS.has(word.text))) break;
+    found.push(word.text);
+    if (word.text === "for" || word.text === "select") break;
+  }
+  return found;
+}
+
+// Follows a script's lists, blocks and subshells, so that `Variables` learns only of assignments
+// that certainly ran. `enter` takes each command before its words are read, and `leave` after.
+class Flow {
+  constructor(commands, variables) {
+    this.commands = commands;
+    this.variables = variables;
+    this.frames = [this.list("script")];
+    this.blocks = 0;
+    this.loops = 0;
+  }
+
+  // One `&&`/`||` list: `skippable` once `||` may have skipped what follows, `fallible` once a
+  // command in it may have failed, with the names set since the list began.
+  list(kind) {
+    return { kind, mark: this.variables.mark(), skippable: false, fallible: false, assigned: [], provisional: [] };
+  }
+
+  get here() {
+    return this.frames.at(-1);
+  }
+
+  forget(names) {
+    for (const name of names) this.variables.set(name, null);
+  }
+
+  // The end of a list, or a `||`: what ran only if the commands before it succeeded is unsure now.
+  settle(op) {
+    const { here } = this;
+    this.forget(op === "&" ? here.assigned : here.provisional);
+    here.provisional = [];
+    if (op === "||") here.skippable = true;
+    else Object.assign(here, { skippable: false, fallible: false, assigned: [] });
+  }
+
+  open(kind) {
+    this.frames.push(this.list(kind));
+    if (kind !== "(") this.blocks += 1;
+  }
+
+  close(kind) {
+    if (this.frames.length === 1 || this.here.kind !== kind) {
+      this.variables.lost = true;
+      return;
+    }
+    const { mark } = this.frames.pop();
+    if (kind === "(") this.variables.rollback(mark);
+    else this.blocks -= 1;
+    this.here.fallible = true;
+  }
+
+  // A loop's body can run again after setting a variable, so every name it sets is unknown from the
+  // loop's start. Read once for the outermost loop, so nested loops cost linear time.
+  enterLoop(index) {
+    let depth = 0;
+    for (let k = index; k < this.commands.length; k += 1) {
+      const raw = this.commands[k];
+      const effects = variableEffects(raw);
+      if (effects.any || effects.lost || (k > index && raw.before.includes("opaque"))) this.variables.forgetAll();
+      this.forget([...effects.sets, ...effects.assigns.map((assign) => assign.name)]);
+      for (const word of leadingKeywords(raw)) depth += LOOPS.has(word) ? 1 : word === "done" ? -1 : 0;
+      if (depth <= 0) return;
+    }
+  }
+
+  enter(index) {
+    const raw = this.commands[index];
+    for (const op of raw.before) {
+      if (op === "opaque") this.variables.lost = true;
+      else if (op === "(") this.open("(");
+      else if (op === ")") this.close("(");
+      else if (op === "{") this.open("{");
+      else if (op === "}") this.close("{");
+      else if (op === "|") this.here.fallible = true;
+      else if (op !== "&&") this.settle(op);
+    }
+    for (const word of leadingKeywords(raw)) {
+      if (LOOPS.has(word)) {
+        if (this.loops === 0) this.enterLoop(index);
+        this.loops += 1;
+        this.open("do");
+      } else if (word === "if") this.open("if");
+      else if (word === "done") {
+        this.loops -= 1;
+        this.close("do");
+      } else if (word === "fi") this.close("if");
+    }
+  }
+
+  leave(index) {
+    const raw = this.commands[index];
+    const { variables, here } = this;
+    const { program, assigns, sets, any, lost, fixes = false, together = false } = variableEffects(raw);
+    if (lost) variables.lost = true;
+    if (any) variables.forgetAll();
+    this.forget(sets);
+    if (fixes) for (const name of sets) variables.fixed.add(name);
+    // In a block or behind a `||` it may not run; in a pipe it runs in a subshell.
+    const certain = this.blocks === 0 && !here.skippable && raw.before.at(-1) !== "|" && raw.after !== "|";
+    // `export` reads all its values before it sets any; plain assignments go one by one.
+    const values = together ? assigns.map(({ parts }) => variables.valueOf(parts)) : null;
+    for (const [i, { name, parts }] of assigns.entries()) {
+      variables.set(name, certain ? (values ? values[i] : variables.valueOf(parts)) : null);
+      here.assigned.push(name);
+      if (here.fallible) here.provisional.push(name);
+    }
+    // A plain assignment cannot fail; one with a substitution takes the substitution's status. A
+    // `cd` is taken to work, as `resolveDirs` takes it, so `cd x && S=/path; ...` sets `S`.
+    const plain = (assigns.length > 0 || CD_PROGRAMS.has(program)) && raw.nested.length === 0;
+    if (!plain || leadingKeywords(raw).length > 0) here.fallible = true;
+  }
 }
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
@@ -508,30 +822,53 @@ function wrappedScripts(program, args, raw) {
 
 // Every simple command in `text`, in order, with the scripts it runs through substitutions,
 // `bash -c`, `eval` or `pwsh -Command` alongside it. Throws a ParseError for text it cannot read
-// (an unterminated quote or heredoc), which the caller scans as raw text instead.
-export function splitCommands(text, shell = "bash", depth = 0, group = [], ids = { n: 0 }) {
+// (an unterminated quote or heredoc), which the caller scans as raw text instead. In bash, a variable
+// whose value is known counts as that value; `home` is what `HOME` holds.
+export function splitCommands(text, shell = "bash", { home = null } = {}) {
+  return splitScript(text, shell, { depth: 0, group: [], ids: { n: 0 }, variables: new Variables(home) });
+}
+
+function splitScript(text, shell, { depth, group, ids, variables }) {
   if (depth > 8) throw new ParseError("scripts nested too deeply");
   const out = [];
-  for (const raw of lex(text, shell, group, ids)) {
-    for (const inner of raw.nested) {
-      out.push(...splitCommands(inner, shell, depth + 1, [...raw.group, nextId(ids)], ids));
+  const commands = lex(text, shell, group, ids);
+  const flow = shell === "bash" ? new Flow(commands, variables) : null;
+  // A script inside this one, whose changes to variables end with it.
+  const inner = (script, language, raw) => {
+    const mark = variables.mark();
+    if (script.own) variables.forgetAll({ off: !script.readable });
+    out.push(...splitScript(script.text, language, { depth: depth + 1, group: [...raw.group, nextId(ids)], ids, variables }));
+    variables.rollback(mark);
+  };
+  for (const [index, raw] of commands.entries()) {
+    flow?.enter(index);
+    for (const nested of raw.nested) inner({ text: nested }, shell, raw);
+    const expanded = flow ? raw.words.flatMap((word) => variables.expand(word, { split: !assignmentOf(word) })) : raw.words;
+    const writes = flow ? raw.writes.map((word) => variables.expand(word, { split: false })[0]) : raw.writes;
+    const { words, moved } = stripPrefixes(expanded);
+    if (words.length === 0 && writes.length === 0) {
+      flow?.leave(index);
+      continue;
     }
-    const words = stripPrefixes(raw.words);
-    if (words.length === 0 && raw.writes.length === 0) continue;
     const program = words.length ? programName(words[0].text) : "";
     out.push({
       shell,
       program,
       words: words.map((w) => w.text),
       dynamic: words.map((w) => w.dynamic),
-      writes: raw.writes.map((w) => ({ text: w.text, dynamic: w.dynamic })),
+      writes: writes.map((w) => ({ text: w.text, dynamic: w.dynamic })),
       raw: text.slice(raw.start, raw.end).trim(),
       group: raw.group,
+      moved,
       heredocs: raw.heredocs,
     });
     for (const script of wrappedScripts(program, words.slice(1).map((w) => w.text), raw)) {
-      out.push(...splitCommands(script.text, script.shell, depth + 1, [...raw.group, nextId(ids)], ids));
+      // Another shell knows none of this one's variables. When this one has already put values into
+      // the script's text, a `$name` left there is not the script's own either.
+      const readable = SHELLS.has(program) && !words.some((word) => word.dynamic) && raw.heredocs.length + raw.herestrings.length === 0;
+      inner({ text: script.text, own: true, readable }, script.shell, raw);
     }
+    flow?.leave(index);
   }
   return out;
 }
@@ -612,7 +949,7 @@ export function resolveDirs(commands, cwd, { platform = process.platform, home =
     }
     const start = gitStart(command.words, wrappers);
     if (start < 0) return here;
-    let dir = here;
+    let dir = command.moved ? null : here;
     for (let i = start; i < command.words.length && command.words[i].startsWith("-"); i += 1) {
       if (command.words[i] === "-C") dir = i + 1 < command.words.length ? at(dir, command, i + 1) : null;
       if (GIT_GLOBAL_WITH_VALUE.has(command.words[i])) i += 1;
@@ -638,6 +975,84 @@ function dirtyGate(what, state, kind = "tracked") {
   return [finding("ask", "A4", `\`${what}\` would discard uncommitted work: ${state.dir ?? "the work tree"} has ${count}.`)];
 }
 
+// A remote's address as `host/owner/name`, for comparing two spellings of one repository: without
+// the protocol, user, port, trailing `.git` or case. Null for one that cannot be compared: a local
+// path, an SSH alias (its host has no dot), or a form it does not know.
+function repositoryAddress(url) {
+  const scheme = /^[a-z][a-z+]*:\/\/(?:[^/@]*@)?([^/:@]+)(?::\d+)?\/(.*)$/i.exec(url);
+  const [, host, rest] = scheme ?? /^(?:[^/@:]*@)?([^/@:]+):(.*)$/.exec(url) ?? [];
+  if (!host || !/^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(host)) return null;
+  const parts = rest.toLowerCase().split("/").filter(Boolean);
+  if (parts.length < 2 || !parts.every((part) => /^[\w.~-]+$/.test(part) && part !== "." && part !== "..")) return null;
+  parts.push(parts.pop().replace(/\.git$/, ""));
+  return [host.toLowerCase().replace(/^(www|ssh)\./, ""), ...parts].join("/");
+}
+
+// `git remote -v` as each remote's fetch and push addresses.
+function parseRemotes(out) {
+  const found = new Map();
+  for (const line of out.split("\n")) {
+    const [name, rest = ""] = line.split("\t");
+    const [url, kind] = rest.split(" ");
+    if (kind !== "(fetch)" && kind !== "(push)") continue;
+    if (!found.has(name)) found.set(name, { fetch: [], push: [] });
+    found.get(name)[kind.slice(1, -1)].push(url);
+  }
+  return found;
+}
+
+// The findings for a push that lands on `main`: none when it goes to another repository than the
+// project's, such as a wiki or a private companion, which take no pull request.
+function mainPushGate(remote, state) {
+  const where = state.destination?.(remote) ?? null;
+  if (where === "other") return [];
+  if (where === "project") {
+    return [finding("ask", "A1", "This push lands on `main` (or `master`) directly instead of through a pull request.")];
+  }
+  return [finding("ask", "A5", "This push lands on `main` (or `master`), and the guard could not tell whether that is this project's.")];
+}
+
+const LISTED_BRANCHES = 10;
+
+// Asks when a forced branch delete would lose commits: those reachable from the branch and from no
+// remote-tracking ref, as of the last fetch. A name it cannot read or find asks too (A5).
+function branchDeleteGate(names, state) {
+  const what = "`git branch -D`";
+  const unknown = (why) => finding("ask", "A5", `Could not tell what ${what} would lose: ${why}.`);
+  const list = (items) =>
+    items.slice(0, LISTED_BRANCHES).join(", ") + (items.length > LISTED_BRANCHES ? ` and ${items.length - LISTED_BRANCHES} more` : "");
+  if (state.elsewhere) return [unknown("the command points Git at another repository")];
+  if (state.committed) return [unknown("the same command first makes a commit")];
+  const branches = state.branches?.() ?? null;
+  if (branches === null) return [unknown(`the branches of ${state.dir ?? "the target directory"} could not be read`)];
+  const readable = (name) => !state.unread?.has(name) && branches.tips.has(name);
+  const losing = names.filter((name) => readable(name) && branches.unpushed.has(branches.tips.get(name)));
+  const unreadable = names.filter((name) => !readable(name));
+  const findings = [];
+  if (losing.length) {
+    // Counting walks a branch's commits, so only the ones listed are counted.
+    const counted = losing.map((name, i) => {
+      if (i >= LISTED_BRANCHES) return name;
+      const count = unpushedCount(branches.tips.get(name), branches.unpushed);
+      return `\`${name}\` (${count} commit${count === 1 ? "" : "s"})`;
+    });
+    findings.push(finding("ask", "A3", `${what} would delete commits that no remote has, as of the last fetch: ${list(counted)}.`));
+  }
+  if (unreadable.length) {
+    findings.push(unknown(`no local branch is named ${list(unreadable.map((name) => `\`${name.slice(0, 80)}\``))}`));
+  }
+  return findings;
+}
+
+// How many commits of `unpushed` (each commit's parents, by id) are reachable from `tip`.
+function unpushedCount(tip, unpushed) {
+  const seen = new Set([tip]);
+  for (const commit of seen) {
+    for (const parent of unpushed.get(commit)) if (unpushed.has(parent)) seen.add(parent);
+  }
+  return seen.size;
+}
+
 function classifyPush(args, state) {
   const findings = [];
   const positional = [];
@@ -646,6 +1061,7 @@ function classifyPush(args, state) {
   let remove = false;
   let all = false;
   let tags = false;
+  let repo = null;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--") {
@@ -659,7 +1075,10 @@ function classifyPush(args, state) {
       else if (name === "--delete") remove = true;
       else if (name === "--all" || name === "--branches") all = true;
       else if (name === "--tags") tags = true;
-      else if (["--push-option", "--repo", "--receive-pack", "--exec"].includes(name) && !arg.includes("=")) i += 1;
+      else if (name === "--repo") {
+        repo = arg.includes("=") ? arg.slice("--repo=".length) : (args[i + 1] ?? null);
+        if (!arg.includes("=")) i += 1;
+      } else if (["--push-option", "--receive-pack", "--exec"].includes(name) && !arg.includes("=")) i += 1;
     } else if (shortFlags(arg)) {
       const flags = shortFlags(arg);
       if (flags.includes("f")) force = true;
@@ -685,35 +1104,44 @@ function classifyPush(args, state) {
     const spec = ref.replace(/^\+/, "");
     return spec.slice(spec.indexOf(":") + 1).replace(/^refs\/heads\//, "");
   });
-  const onMain = "This push lands on `main` (or `master`) directly instead of through a pull request.";
+  const remote = positional[0] ?? repo;
   if (all || mirror || targets.some((target) => MAIN_BRANCHES.has(target))) {
-    findings.push(finding("ask", "A1", onMain));
+    findings.push(...mainPushGate(remote, state));
   } else if (targets.some((t) => t === "HEAD" || t === "@") || (refspecs.length === 0 && !tags)) {
     const branch = state.branch?.() ?? null;
-    if (branch === null) {
+    if (branch === null && state.destination?.(remote) !== "other") {
       findings.push(finding("ask", "A5", `Could not tell which branch ${state.dir ?? "the target directory"} is on, so not whether this push lands on \`main\`.`));
-    } else if (MAIN_BRANCHES.has(branch)) findings.push(finding("ask", "A1", onMain));
+    } else if (MAIN_BRANCHES.has(branch)) findings.push(...mainPushGate(remote, state));
   }
   return findings;
 }
 
-// Findings for one git command; `args` are the words after `git`. `state` gives the directory
-// and lazily reads its status and branch, so a harmless command costs no git call.
-export function classifyGit(args, state = {}) {
+// The subcommand in `args`, the words after `git`, past git's global options, and what follows it.
+function gitSubcommand(args) {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) i += GIT_GLOBAL_WITH_VALUE.has(args[i]) ? 2 : 1;
-  const sub = args[i];
-  const rest = args.slice(i + 1);
+  return { sub: args[i], rest: args.slice(i + 1) };
+}
+
+// Findings for one git command; `args` are the words after `git`. `state` gives the directory
+// and lazily reads its status, branch and branches, so a harmless command costs no git call.
+// `unread` holds the words whose value is unknown. `elsewhere` is true when the command points git at
+// another repository than its directory's, and `committed` when it has made a commit by then.
+export function classifyGit(args, state = {}) {
+  const { sub, rest } = gitSubcommand(args);
   const has = (...names) => rest.some((arg) => names.includes(arg.split("=")[0]));
   const short = (letter) => rest.some((arg) => shortFlags(arg).includes(letter));
 
   if (sub === "push") return classifyPush(rest, state);
   if (sub === "branch") {
     const deleting = short("d") || has("--delete");
-    if (short("D") || (deleting && (short("f") || has("--force")))) {
-      return [finding("ask", "A3", "`git branch -D` deletes the branch even when its commits are merged nowhere.")];
+    if (!short("D") && !(deleting && (short("f") || has("--force")))) return [];
+    if (short("r") || short("a") || has("--remotes", "--all")) {
+      return [finding("ask", "A3", "This deletes a remote-tracking ref, which the guard uses to tell what a remote already has.")];
     }
-    return [];
+    const end = rest.indexOf("--");
+    const names = rest.filter((arg, j) => (end >= 0 && j > end) || !arg.startsWith("-"));
+    return branchDeleteGate(names, state);
   }
   if (sub === "reset") return has("--hard") ? dirtyGate("git reset --hard", state) : [];
   if (sub === "restore") {
@@ -1156,8 +1584,45 @@ function gitState(ctx) {
     if (!cache.has(key)) cache.set(key, dir === null ? null : ctx.git(dir, args));
     return cache.get(key);
   };
+  const addresses = (urls) => urls.map(repositoryAddress);
+  // The addresses of the project the guard sits in: `origin`'s, or every remote's without one.
+  const project = () => {
+    const out = run(ctx.root, ["remote", "-v"]);
+    if (out === null) return null;
+    const remotes = parseRemotes(out);
+    const own = remotes.has("origin") ? [remotes.get("origin")] : [...remotes.values()];
+    const found = addresses(own.flatMap(({ fetch, push }) => [...fetch, ...push]));
+    return found.length === 0 || found.includes(null) ? null : new Set(found);
+  };
+  // Where git sends a push that names no remote, or null when it cannot be read.
+  const defaultRemote = (dir, remotes) => {
+    // Every repository sets the last key, so no answer means git failed, never "none configured".
+    const out = run(dir, ["config", "--get-regexp", "^(branch\\..*\\.(pushremote|remote)|remote\\.pushdefault|core\\.repositoryformatversion)$"]);
+    const branch = run(dir, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+    if (out === null || !branch) return null;
+    const config = new Map(out.split("\n").map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1).trim()]));
+    return (
+      config.get(`branch.${branch}.pushremote`) ??
+      config.get("remote.pushdefault") ??
+      config.get(`branch.${branch}.remote`) ??
+      (remotes.size === 1 ? [...remotes.keys()][0] : "origin")
+    );
+  };
   return (dir) => ({
     dir,
+    // Whether a push to `remote` (a name, an address, or null for the default) reaches the project
+    // the guard sits in: "project", "other", or null when that cannot be read.
+    destination: (remote) => {
+      const out = run(dir, ["remote", "-v"]);
+      const own = project();
+      if (out === null || own === null) return null;
+      const remotes = parseRemotes(out);
+      const name = remote ?? defaultRemote(dir, remotes);
+      if (name === null) return null;
+      const targets = addresses(remotes.get(name)?.push ?? [name]);
+      if (targets.some((target) => own.has(target))) return "project";
+      return targets.length === 0 || targets.includes(null) ? null : "other";
+    },
     status: () => {
       const out = run(dir, ["status", "--porcelain", "--untracked-files=normal"]);
       if (out === null) return null;
@@ -1166,6 +1631,18 @@ function gitState(ctx) {
       return { tracked: lines.length - untracked, untracked };
     },
     branch: () => run(dir, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || null,
+    // Every local branch's tip, and every commit no remote has with its parents: two calls, however
+    // many branches a command names.
+    branches: () => {
+      const heads = run(dir, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/"]);
+      const commits = run(dir, ["rev-list", "--parents", "--branches", "--not", "--remotes"]);
+      if (heads === null || commits === null) return null;
+      const rows = (out) => out.split("\n").filter(Boolean).map((line) => line.trim().split(" "));
+      return {
+        tips: new Map(rows(heads).map(([tip, ref]) => [ref.slice("refs/heads/".length), tip])),
+        unpushed: new Map(rows(commits).map(([commit, ...parents]) => [commit, parents])),
+      };
+    },
     isPath: (word) => {
       const abs = dir === null ? null : resolvePath(dir, word, { platform: ctx.platform, home: ctx.home });
       return abs === null ? true : ctx.exists(abs);
@@ -1173,10 +1650,18 @@ function gitState(ctx) {
   });
 }
 
+// Git reading another repository than the directory says, by a variable or a global option.
+const ELSEWHERE = /\bGIT_(?:DIR|COMMON_DIR|WORK_TREE|NAMESPACE|OBJECT_DIRECTORY|CONFIG)|--git-dir|--namespace/;
+// Settings that decide where a push goes.
+const REMOTE_CONFIG = /^(--config-env=)?(url|remote|branch)\./i;
+const REMOTE_CHANGES = new Set(["add", "rename", "remove", "rm", "set-url"]);
+// The git subcommands that give a branch commits the guard, which runs first, cannot see yet.
+const COMMITTING = new Set(["commit", "cherry-pick", "revert", "am", "rebase", "update-ref"]);
+
 function classifyShell(text, shell, tool, cwd, ctx, settings) {
   let commands;
   try {
-    commands = splitCommands(text, shell);
+    commands = splitCommands(text, shell, { home: ctx.home });
   } catch (error) {
     if (!(error instanceof ParseError)) throw error;
     return unparsedFindings(text, error.message, settings);
@@ -1184,12 +1669,27 @@ function classifyShell(text, shell, tool, cwd, ctx, settings) {
   const dirs = resolveDirs(commands, cwd, { platform: ctx.platform, home: ctx.home, wrappers: settings.wrappers });
   const state = gitState(ctx);
   const findings = [];
+  const elsewhere = ELSEWHERE.test(text);
+  let committed = false;
+  let redirected = false; // a remote was changed earlier in the command
   commands.forEach((command, i) => {
     const args = command.words.slice(1);
     // A wrapper's command meets the shared git rules as git's; repository rules below still
     // match it as written.
     const start = gitStart(command.words, settings.wrappers);
-    if (start > 0) findings.push(...classifyGit(command.words.slice(start), state(dirs[i])));
+    if (start > 0) {
+      const gitArgs = command.words.slice(start);
+      const unread = new Set(command.words.filter((_, k) => command.dynamic[k]));
+      const { sub, rest } = gitSubcommand(gitArgs);
+      const options = gitArgs.slice(0, gitArgs.length - rest.length - 1);
+      const git = state(dirs[i]);
+      const unreadable = elsewhere || redirected || options.some((word) => REMOTE_CONFIG.test(word));
+      const destination = (remote) => (unreadable ? null : git.destination(remote));
+      findings.push(...classifyGit(gitArgs, { ...git, destination, unread, elsewhere, committed }));
+      if (COMMITTING.has(sub)) committed = true;
+      if (sub === "remote" && REMOTE_CHANGES.has(rest.find((word) => !word.startsWith("-")))) redirected = true;
+      if (sub === "config" && rest.some((word) => REMOTE_CONFIG.test(word))) redirected = true;
+    }
     if (command.program === "gh") findings.push(...classifyGh(args));
     if (command.words.length > 0) {
       const line = [command.program, ...args].join(" ");
@@ -1286,7 +1786,7 @@ export function evaluate(payload, ctx, { post = false } = {}) {
 
 // --- Main ----------------------------------------------------------------------------------------
 
-export function defaultContext() {
+export function defaultContext({ gitBudget = GIT_BUDGET_MS } = {}) {
   return {
     platform: process.platform,
     home: os.homedir(),
@@ -1301,11 +1801,15 @@ export function defaultContext() {
       }
     },
     git: (dir, args) => {
+      // `performance.now()` counts from the process's start.
+      const left = Math.floor(gitBudget - performance.now());
+      if (left <= 0) return null;
       try {
         return execFileSync("git", args, {
           cwd: dir,
           encoding: "utf8",
-          timeout: GIT_TIMEOUT_MS,
+          timeout: Math.min(GIT_TIMEOUT_MS, left),
+          maxBuffer: GIT_MAX_OUTPUT,
           stdio: ["ignore", "pipe", "ignore"],
           windowsHide: true,
           env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
