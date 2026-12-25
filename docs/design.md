@@ -1172,7 +1172,9 @@ per-project install and the shared scripts are recorded under Architecture.
         log gives no reason, so this is inference. The wording proposed in #260 was never tried, so
         nothing is known about how it behaves. Claude Code reads `autoMode` only from user settings,
         managed settings and `--settings`, never from a project's files
-        ([auto mode configuration](https://code.claude.com/docs/en/auto-mode-config.md)).
+        ([auto mode configuration](https://code.claude.com/docs/en/auto-mode-config.md)). So
+        `/deliver` ships without an entry (settled 2026-12-25): it would be a standing permission to
+        maintain, and a merge auto mode refused would halt the run, not merge something wrong.
       - **Auto mode was not seen to refuse a merge outside a run, so a run cannot rely on it.** #261
         asked to see one refused with the entry in place; neither half happened. Asked to follow a
         document whose steps include the merge, for a PR the prompt named, a session with no run
