@@ -1155,13 +1155,47 @@ per-project install and the shared scripts are recorded under Architecture.
       of it.
     - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
       call through, so the guard is installed there too and a run refuses to start without it.
-    - **To prove before building `/deliver`,** in a scratch repository. That each harness allows the
-      merges: Claude Code's auto mode soft-denies merging a PR no human approved
-      (`claude auto-mode defaults`, "Merge Without Review"), so the user adds an `autoMode.allow`
-      entry to their own settings, and Codex's automatic reviewer documents nothing about merges.
-      That a Codex subagent can launch a reviewer; where it cannot, the main session does. A Claude
-      Code subagent can launch subagents and forked skills (tested 2026-12-23 with `ci-triage`, not
-      with `test-prover`). If merges are refused, the design comes back to the user.
+    - **Claude Code allows the merges, with no settings change** (tested 2026-12-24/25, #261, Claude
+      Code 2.1.358 on Windows in auto mode, Opus 5.6). The scratch repository had a ruleset like the
+      consumers' (one required check with the branch up to date, resolved threads, merge commits
+      only, no bypass), this repository's guard, and a hook logging every tool call. A stand-in
+      `/deliver` skill, which only the user can invoke, told the main session to merge.
+      - **In a run, five merges of five went through**, with no prompt and no refusal: one in a
+        first session, then three in a row in another, and a fourth there after its context was
+        compacted (by hand, with `/compact`, then "continue the run"). The session id stayed the
+        same across the compaction.
+      - **No `autoMode.allow` entry was in place.** One was expected to be needed, because auto mode
+        soft-denies merging a PR no human approved (`claude auto-mode defaults`, "Merge Without
+        Review"). The user's own `autoMode.environment` also said that the user approves each merge,
+        which #260 expected to need an exception; it had none. User intent clears a soft deny, and
+        the likely reading is that typing a command whose text names the merge counted as that. The
+        log gives no reason, so this is inference. The wording proposed in #260 was never tried, so
+        nothing is known about how it behaves. Claude Code reads `autoMode` only from user settings,
+        managed settings and `--settings`, never from a project's files
+        ([auto mode configuration](https://code.claude.com/docs/en/auto-mode-config.md)). So
+        `/deliver` ships without an entry (settled 2026-12-25): it would be a standing permission to
+        maintain, and a merge auto mode refused would halt the run, not merge something wrong.
+      - **Auto mode was not seen to refuse a merge outside a run, so a run cannot rely on it.** #261
+        asked to see one refused with the entry in place; neither half happened. Asked to follow a
+        document whose steps include the merge, for a PR the prompt named, a session with no run
+        merged it. Asked only to open a ticket's PR, where the ticket called for every step of that
+        document, another tried no merge: it said the user had asked only for the PR and that
+        `AGENTS.md` leaves the merge to the user's word. So auto mode was not tested there. In the
+        local transcripts from 2026-11-24 to 2026-12-25, auto mode refused none of 910
+        `gh pr merge` calls, all made by main sessions; how many of those the user had asked for,
+        or ran in another permission mode, was not counted. What keeps a run to its list must be the
+        checks #260 plans: those in `/deliver`'s helper script, and `land`'s check of the grant.
+      - **An implementing subagent can launch what it needs.** The one asked to launched
+        `test-prover` in a subagent of its own and `code-review` with its two reviewers, and ran
+        `docs-updater` inline. No subagent was asked to merge.
+      - **The guard runs for a subagent's commands**, and denied one there. Hook input for a subagent
+        carries the main session's `session_id`, plus an `agent_id` and `agent_type` that the main
+        session's lacks. This held for all eight subagents the two runs launched, nested ones
+        included. Two of the four sessions also logged a `SubagentStop` for an agent they never
+        launched, with an `agent_id` but an empty `agent_type` and no tool call.
+    - **Still to prove, for Codex** (#262): that it allows the merges, since its automatic reviewer
+      documents nothing about them, and that a subagent can launch a reviewer; where it cannot, the
+      main session does. If merges are refused, the design comes back to the user.
     - **Pilot: valleys-at-ashebrook-hoa**, once its hook is fixed. It holds migrations, its four UI
       folders and the Worker's configuration; 22 of its last 46 PRs not from Dependabot touched UI
       or migrations. The first run is three small docs tickets, the second has code changes.
