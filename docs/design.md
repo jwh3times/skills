@@ -1155,13 +1155,39 @@ per-project install and the shared scripts are recorded under Architecture.
       of it.
     - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
       call through, so the guard is installed there too and a run refuses to start without it.
-    - **To prove before building `/deliver`,** in a scratch repository. That each harness allows the
-      merges: Claude Code's auto mode soft-denies merging a PR no human approved
-      (`claude auto-mode defaults`, "Merge Without Review"), so the user adds an `autoMode.allow`
-      entry to their own settings, and Codex's automatic reviewer documents nothing about merges.
-      That a Codex subagent can launch a reviewer; where it cannot, the main session does. A Claude
-      Code subagent can launch subagents and forked skills (tested 2026-12-23 with `ci-triage`, not
-      with `test-prover`). If merges are refused, the design comes back to the user.
+    - **Claude Code allows the merges, with no settings change** (tested 2026-12-24/25, #261, Claude
+      Code 2.1.358 on Windows in auto mode, Opus 5.6). The scratch repository had a ruleset like the
+      consumers' (one required check with the branch up to date, resolved threads, merge commits
+      only, no bypass), this repository's guard, and a hook logging every tool call. A stand-in
+      `/deliver` skill, which only the user can invoke, told the main session to merge.
+      - **In a run, five merges of five went through**, with no prompt and no refusal: one in a
+        first session, then three in a row in another, and a fourth there after its context was
+        compacted (by hand, with `/compact`, then "continue the run"). The session id stayed the
+        same across the compaction.
+      - **No `autoMode.allow` entry was in place.** One was expected to be needed, because auto mode
+        soft-denies merging a PR no human approved (`claude auto-mode defaults`, "Merge Without
+        Review"). User intent clears a soft deny, and the likely reading is that typing a command
+        whose text names the merge counted as that. The log gives no reason, so this is inference.
+        The wording proposed in #260 was never tried, so nothing is known about how it behaves.
+        Claude Code reads `autoMode` only from user settings, managed settings and `--settings`,
+        never from a project's files
+        ([auto mode configuration](https://code.claude.com/docs/en/auto-mode-config.md)).
+      - **Auto mode was not seen to refuse a merge outside a run, so it is not a run's safety net.**
+        Asked to follow a document whose steps include the merge, for a PR the prompt named, a
+        session with no run merged it. Asked only to open a ticket's PR, where the ticket's own text
+        called for the merge, another stopped by its own reading of `AGENTS.md` and never tried, so
+        auto mode was not tested there. In the local transcripts from 2026-11-24 to 2026-12-25, auto
+        mode refused none of 910 `gh pr merge` calls; how many of those the user had asked for, or
+        ran in another permission mode, was not counted. What keeps a run to its list must be the
+        run's own checks: the helper's, and `land`'s check of the grant.
+      - **An implementing subagent can launch what it needs:** `test-prover` in a subagent of its own,
+        `code-review` with its two reviewers, and `docs-updater` inline.
+      - **The guard runs for a subagent's commands**, and denied one there. Hook input for a subagent
+        carries the main session's `session_id`, plus an `agent_id` and `agent_type` that the main
+        session's lacks. This held for all eight subagents of the two runs, nested ones included.
+    - **Still to prove, for Codex** (#262): that it allows the merges, since its automatic reviewer
+      documents nothing about them, and that a subagent can launch a reviewer; where it cannot, the
+      main session does. If merges are refused, the design comes back to the user.
     - **Pilot: valleys-at-ashebrook-hoa**, once its hook is fixed. It holds migrations, its four UI
       folders and the Worker's configuration; 22 of its last 46 PRs not from Dependabot touched UI
       or migrations. The first run is three small docs tickets, the second has code changes.
