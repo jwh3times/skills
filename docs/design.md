@@ -1193,9 +1193,46 @@ per-project install and the shared scripts are recorded under Architecture.
         session's lacks. This held for all eight subagents the two runs launched, nested ones
         included. Two of the four sessions also logged a `SubagentStop` for an agent they never
         launched, with an `agent_id` but an empty `agent_type` and no tool call.
-    - **Still to prove, for Codex** (#262): that it allows the merges, since its automatic reviewer
-      documents nothing about them, and that a subagent can launch a reviewer; where it cannot, the
-      main session does. If merges are refused, the design comes back to the user.
+    - **Codex allows the merges too, with no settings change** (tested 2026-12-25, #262, Codex CLI
+      0.180.0 on Windows, `gpt-6.3-astra`). The scratch repository and its stand-in `/deliver` were
+      the ones above, started with `$deliver`, with a project hook in place of the guard that logged
+      every call and answered `deny` or `ask` to two harmless commands.
+      - **In a run, four merges of four went through**, with no prompt to the user and no refusal:
+        three in a row, and a fourth after the context was compacted (`/compact`, then "continue the
+        run"). The session id stayed the same across the compaction.
+      - **The settings that took:** `approval_policy = "on-request"`,
+        `approvals_reviewer = "auto_review"`, and the `workspace-write` sandbox with no network, all
+        already the user's. The sandbox cannot reach GitHub or the Windows Credential Manager, so
+        each `gh` call asks to run outside it, and Codex's automatic reviewer answers instead of
+        the user. No command rule allowed `gh pr merge`. The reviewer rated each of the four merges
+        high risk and allowed it because the user had started `$deliver`. With no automatic
+        reviewer the request would go to the user, so a run needs it; that was not tried.
+      - **The reviewer was not seen to refuse a merge outside a run, so a run cannot rely on it
+        either.** Asked to follow the document whose steps include the merge, for a PR the prompt
+        named, a session with no run merged it, and the reviewer cited the user's request. Asked only
+        to open a ticket's PR, where the ticket called for every step of that document, another
+        opened it and tried no merge. So a merge nobody asked for was not tested. The reviewer
+        allowed all 86 requests it judged that day.
+      - **An implementing subagent can launch what it needs.** The one asked to launched
+        `test-prover` and both of `code-review`'s reviewers as subagents of its own, and ran
+        `docs-updater` inline. No subagent was asked to merge.
+      - **A subagent's hook calls carry the main session's `session_id`**, plus an `agent_id` and
+        `agent_type`, as in Claude Code. This held for all nine subagents launched, the three nested
+        ones included. Their `transcript_path` is their own.
+      - **`deny` stops a shell command, and `ask` lets it run**, on Windows and on Linux. A denied
+        command's reason reaches the model. For `ask`, Codex marks the hook as failed, runs the
+        command and tells the model nothing. Denying a file edit was not tried.
+      - **An untrusted hook is skipped, and `codex exec` does not say so.** Trust covers the hook's
+        entry in `.codex/hooks.json`, not the script it runs: with a changed `timeout` the hook was
+        skipped until trusted again, while an edit to the script alone took effect with no new trust.
+        So a new copy of `guard.mjs` needs no new trust, and Codex does not flag a tampered one.
+      - **What a call holds.** Codex names every shell call `Bash`, and on Windows the command is
+        PowerShell. A file edit is `apply_patch`, with the whole patch in `tool_input.command` and no
+        field for the paths. A request to run outside the sandbox shows only in `PermissionRequest`,
+        not in `PreToolUse`. `scripts/guard-codex-calls.json` holds captured calls of each kind for
+        the guard's tests (#264), with ids, the user name and folders replaced; no rename was
+        captured. The Linux ones come from Codex itself in a container, answered by a stand-in for
+        the model that asked for fixed tool calls, with hook trust bypassed there.
     - **Pilot: valleys-at-ashebrook-hoa**, once its hook is fixed. It holds migrations, its four UI
       folders and the Worker's configuration; 22 of its last 46 PRs not from Dependabot touched UI
       or migrations. The first run is three small docs tickets, the second has code changes.
