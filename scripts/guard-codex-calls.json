@@ -1,0 +1,100 @@
+{
+  "about": "PreToolUse hook input captured from Codex CLI 0.180.0 on 2026-12-25 (#262). Session, turn, agent and call ids, transcript paths, the user name and the folders are replaced; the rest is as Codex sent it. The Linux calls are from a container where a stand-in for the model asked for fixed tool calls.",
+  "windows": {
+    "shell": {
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "transcript_path": "C:\\Users\\me\\.codex\\sessions\\rollout.jsonl",
+      "cwd": "C:\\dev\\project",
+      "hook_event_name": "PreToolUse",
+      "model": "gpt-6.3-astra",
+      "permission_mode": "default",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "gh pr merge 20 --merge"
+      },
+      "tool_use_id": "call-1"
+    },
+    "subagentShell": {
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "agent_id": "agent-1",
+      "agent_type": "default",
+      "transcript_path": "C:\\Users\\me\\.codex\\sessions\\rollout-agent-1.jsonl",
+      "cwd": "C:\\dev\\project",
+      "hook_event_name": "PreToolUse",
+      "model": "gpt-6.3-astra",
+      "permission_mode": "default",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo probe-deny"
+      },
+      "tool_use_id": "call-1"
+    },
+    "edit": {
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "agent_id": "agent-1",
+      "agent_type": "default",
+      "transcript_path": "C:\\Users\\me\\.codex\\sessions\\rollout-agent-1.jsonl",
+      "cwd": "C:\\dev\\project",
+      "hook_event_name": "PreToolUse",
+      "model": "gpt-6.3-astra",
+      "permission_mode": "default",
+      "tool_name": "apply_patch",
+      "tool_input": {
+        "command": "*** Begin Patch\n*** Update File: test/kebabCase.test.mjs\n@@\n test(\"joins lower-case words with hyphens\", () => {\n   assert.equal(kebabCase(\"Hello World\"), \"hello-world\");\n });\n+\n+test(\"gives an empty string when there are no words\", () => {\n+  assert.equal(kebabCase(\"\"), \"\");\n+  assert.equal(kebabCase(\" \\t\\n\"), \"\");\n+});\n*** End Patch"
+      },
+      "tool_use_id": "call-1",
+      "tool_target_is_remote": false
+    },
+    "editSeveralFiles": {
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "agent_id": "agent-1",
+      "agent_type": "default",
+      "transcript_path": "C:\\Users\\me\\.codex\\sessions\\rollout-agent-1.jsonl",
+      "cwd": "C:\\dev\\project",
+      "hook_event_name": "PreToolUse",
+      "model": "gpt-6.3-astra",
+      "permission_mode": "default",
+      "tool_name": "apply_patch",
+      "tool_input": {
+        "command": "*** Begin Patch\n*** Update File: src/reverseWords.mjs\n@@\n-  return text.match(/\\S+/g).reverse().join(\" \");\n+  return (text.match(/\\S+/g) ?? []).reverse().join(\" \");\n*** Update File: README.md\n@@\n - `swapCase(text)` in `src/swapCase.mjs` swaps upper and lower case.\n+- `reverseWords(text)` in `src/reverseWords.mjs` joins whitespace-separated words in reverse order with one space.\n*** End Patch"
+      },
+      "tool_use_id": "call-1",
+      "tool_target_is_remote": false
+    }
+  },
+  "linux": {
+    "shell": {
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "transcript_path": "/home/me/.codex/sessions/rollout.jsonl",
+      "cwd": "/work/project",
+      "hook_event_name": "PreToolUse",
+      "model": "gpt-6.3-astra",
+      "permission_mode": "default",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo hello"
+      },
+      "tool_use_id": "call-1"
+    },
+    "edit": {
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "transcript_path": "/home/me/.codex/sessions/rollout.jsonl",
+      "cwd": "/work/project",
+      "hook_event_name": "PreToolUse",
+      "model": "gpt-6.3-astra",
+      "permission_mode": "default",
+      "tool_name": "apply_patch",
+      "tool_input": {
+        "command": "*** Begin Patch\n*** Add File: captured.txt\n+hello\n*** End Patch\n"
+      },
+      "tool_use_id": "call-1",
+      "tool_target_is_remote": false
+    }
+  }
+}
