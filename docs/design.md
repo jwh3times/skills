@@ -955,8 +955,9 @@ per-project install and the shared scripts are recorded under Architecture.
       no assignment sits inside an expression (Biome `noAssignInExpressions`). `sync-agents.mjs`
       awaits its async `main` at the top level rather than chaining `.then` (oxlint
       `promise/always-return`).
-    - **Out of scope:** Codex hooks (Codex parses `ask` but does not support it yet), and folding
-      valleys-at-ashebrook-hoa's production-confirmation hook into `guard.md`; it stays its own.
+    - **Out of scope:** Codex hooks (Codex parses `ask` but does not support it yet), which
+      Decision 18 has since taken up (#264), and folding valleys-at-ashebrook-hoa's
+      production-confirmation hook into `guard.md`; it stays its own.
 
 14. **Phase 4: tests proven, reds read, records audited, every agent on the caller's model**
     (settled 2026-11-23). The 2026-11-17 audits found three gaps. Tests passed without catching
@@ -1154,7 +1155,8 @@ per-project install and the shared scripts are recorded under Architecture.
       deploys, migrations, secrets and queries on the live database, and starts asking for exports
       of it.
     - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
-      call through, so the guard is installed there too and a run refuses to start without it.
+      call through, so the guard is to be installed there too (#264), and a run refuses to start
+      until it has seen the guard deny something.
     - **Claude Code allows the merges, with no settings change** (tested 2026-12-24/25, #261, Claude
       Code 2.1.358 on Windows in auto mode, Opus 5.6). The scratch repository had a ruleset like the
       consumers' (one required check with the branch up to date, resolved threads, merge commits
