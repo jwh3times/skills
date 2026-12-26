@@ -108,6 +108,7 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   changes the file, re-prints the whole file the way Prettier and Biome print JSON at the
   repository's width; an unchanged file keeps its bytes. It runs in this repository too, so an
   edit to `.claude/skills/` or `.agents/skills/` is denied: edit `skills/` and run `npm run build`.
+  `scripts/guard-codex-calls.json` holds captured Codex hook calls for its tests, and stays here.
 - `settings/agents-md.md` also holds the `mattpocock/skills` snapshot every consumer installs: its
   commit and skill list are in the `shared-skills` block's install command.
 - A skill's helper script (`skills/handoff/handoff-map.mjs`, `skills/end-session/board.mjs`,
