@@ -264,8 +264,8 @@ const isNone = (value) => /^`?none\b/i.test(value ?? "");
 const HELD_LISTS = { unlessLifted: "Held paths", always: "Always held paths" };
 
 // One list: `none`, or bullets of `- \`<regex>\` — <reason>`, as the guard's rules are written. Anything
-// that is not clearly one of those is refused, an indented bullet included: read as part of the
-// reason above it, a path the user meant to hold would not be.
+// that is not clearly one of those is refused, an indented bullet included, or an indented pattern
+// with its dash: read as part of the reason above it, a path the user meant to hold would not be.
 function parseHeldList(value, heading) {
   if (value === undefined) throw new DeliverError(`'## ${heading}' is missing`);
   if (value === "") throw new DeliverError(`'## ${heading}' has no value`);
@@ -276,7 +276,7 @@ function parseHeldList(value, heading) {
     if (bullet) {
       heldRegex(bullet[1], heading);
       entries.push({ pattern: bullet[1], reason: bullet[2].trim() });
-    } else if (/^\s+(?![-*+]\s|\d+[.)]\s)\S/.test(line) && entries.length > 0) entries.at(-1).reason += ` ${line.trim()}`;
+    } else if (/^\s+(?![-*+]\s|\d+[.)]\s|`[^`]+`\s+(?:—|–|--?)\s)\S/.test(line) && entries.length > 0) entries.at(-1).reason += ` ${line.trim()}`;
     else if (line.trim() !== "") {
       throw new DeliverError(`'## ${heading}' takes \`none\` or bullets of a backticked pattern, a dash and a reason; got ${JSON.stringify(line)}`);
     }
@@ -471,15 +471,60 @@ function expand(github, repo, named) {
 }
 
 const NOTHING = /^[\s*_`-]*(?:none|nothing|n\/a)\b/i;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 
-// The blockers a ticket's own text names, under a `Blocked by` heading or on a line that starts with
-// those words, which is where `/to-tickets` writes what it cannot link. `elsewhere` is true when one
-// is in another repository, whose state is not read.
+// Each stretch of a ticket's text that says what blocks it: under a `Blocked by` heading of any
+// level, or after those words at the start of a line, which is where `/to-tickets` writes what it
+// cannot link. A line that ends there, or in a comma, goes on: into the list below it, or the next line.
+function blockedByParts(text) {
+  const parts = [];
+  let part = null;
+  const open = (level, indent, rest) => {
+    part = { level, indent, lines: [rest], listed: false };
+    parts.push(part);
+  };
+  for (const line of (text ?? "").split(/\r?\n/)) {
+    const heading = /^ {0,3}(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      const rest = /^[*_]*blocked by\b[\s:*_]*(.*)$/i.exec(heading[2])?.[1];
+      if (rest !== undefined) open(heading[1].length, 0, rest);
+      else if (part && heading[1].length <= part.level) part = null;
+      else if (part?.level === 0) part = null;
+      continue;
+    }
+    if (part?.level > 0) {
+      part.lines.push(line);
+      continue;
+    }
+    const inline = /^(\s*)([-*+]\s+)?[*_]*blocked by\b[\s:*_]*(.*)$/i.exec(line);
+    if (inline) {
+      open(0, inline[2] ? inline[1].length + 1 : 0, inline[3]);
+      continue;
+    }
+    if (!part || line.trim() === "") continue;
+    const goesOn = part.listed || /(?:^|,)\s*$/.test(part.lines.at(-1));
+    const listed = LIST_ITEM.test(line) && line.search(/\S/) >= part.indent;
+    // `**Parent:** #2` under an empty `**Blocked by:**` is the ticket's next field.
+    const isField = !listed && /^\s*(?:[-*+]\s+)?[*_]{2}[^*_#]+:/.test(line);
+    const wraps = /^\s{2,}/.test(line);
+    if (goesOn && !isField && (listed || wraps || !part.listed)) {
+      part.lines.push(line);
+      part.listed ||= listed;
+    } else part = null;
+  }
+  return parts.map((each) => each.lines.join("\n"));
+}
+
+// The blockers a ticket's own text names. `elsewhere` is true when one is in another repository,
+// whose state is not read. After a paragraph that says there are none, only a list still names any.
 function blockersInText(text, repo) {
-  const inline = [...(text ?? "").matchAll(/^\s*(?:[-*]\s+)?\**blocked by\b(.*)$/gim)].map((match) => match[1].replace(/^[\s:*]+/, ""));
-  const named = [sectionsOf(text).get("blocked by") ?? "", ...inline].filter((part) => !NOTHING.test(part)).join("\n");
-  const reference = /(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/|([\w.-]+\/[\w.-]+)#|(?<![\w/&])#)(\d+)\b/g;
-  const found = [...named.matchAll(reference)].map((match) => ({ number: Number(match[3]), repo: match[1] ?? match[2] ?? repo }));
+  const named = blockedByParts(text).flatMap((part) => {
+    const blocks = part.split(/\n[ \t]*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/);
+    const none = blocks.findIndex((block) => NOTHING.test(block));
+    return blocks.filter((block, i) => !NOTHING.test(block) && (none < 0 || i < none || LIST_ITEM.test(block)));
+  });
+  const reference = /(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/|([\w.-]+\/[\w.-]+)#|(?<![\w/&])(?:#|GH-))(\d+)\b/gi;
+  const found = [...named.join("\n").matchAll(reference)].map((match) => ({ number: Number(match[3]), repo: match[1] ?? match[2] ?? repo }));
   const own = found.filter((ref) => same(ref.repo, repo));
   return { numbers: own.map((ref) => ref.number), elsewhere: own.length < found.length };
 }
@@ -698,29 +743,45 @@ function modeRefusal({ harness, "permission-mode": mode = "unknown" }, codexHome
   return { id: "permission-mode", reason: `permission mode \`${mode}\` could stop to ask, with nobody there to answer`, clear };
 }
 
-// The names both harnesses give the calls that matter here. Codex calls every shell `Bash`, and takes
-// `Edit` and `Write` for its `apply_patch`.
-const CALLS = { "shell commands": ["Bash", "PowerShell"], "file edits": ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"] };
+// The calls that matter here, by the names each harness gives them. Codex calls every shell `Bash`,
+// and takes `Edit` and `Write` for its `apply_patch`.
+const CALLS = {
+  claude: { "shell commands": ["Bash", "PowerShell"], "file edits": ["Edit", "Write", "MultiEdit", "NotebookEdit"] },
+  codex: { "shell commands": ["Bash"], "file edits": ["Edit", "Write", "apply_patch"] },
+};
+const OTHER_CALLS = "every other call";
 
+// No matcher at all matches every name, as `new RegExp(undefined)` does.
+const matches = (matcher, name) => matcher === "*" || new RegExp(matcher).test(name);
+
+// What a matcher covers in Claude Code: the kinds above, any other call it names, and every other
+// call when it matches a name nothing has.
 function callsMatching(matcher) {
-  if (!matcher || matcher === "*") return Object.keys(CALLS);
-  const regex = new RegExp(matcher);
-  const kinds = Object.keys(CALLS).filter((kind) => CALLS[kind].some((tool) => regex.test(tool)));
-  return kinds.length > 0 ? kinds : [`calls matching ${matcher}`];
+  const kinds = Object.entries(CALLS.claude).filter(([, tools]) => tools.some((tool) => matches(matcher, tool)));
+  if (matches(matcher, "NoSuchCall")) return [...kinds.map(([kind]) => kind), OTHER_CALLS];
+  const known = Object.values(CALLS.claude).flat();
+  const others = matcher.match(/\w+/g)?.filter((word) => !known.some((tool) => tool.includes(word))) ?? [];
+  return [...kinds.map(([kind]) => kind), ...others.map((word) => `calls matching ${word}`)];
+}
+
+function codexCovers(matcher, calls) {
+  if (calls === OTHER_CALLS) return matches(matcher, "NoSuchCall");
+  const tools = CALLS.codex[calls] ?? [calls.replace("calls matching ", "")];
+  return tools.some((tool) => matches(matcher, tool));
 }
 
 // What a harness's hooks run before a tool call: each script by its path in the repository, or a
-// hook's whole command when it names none, with the calls it runs before.
+// hook's whole command when it names none, with its matcher.
 function toolHooks(file) {
   const text = readLocal(file);
   if (text === null) return [];
   const entries = JSON.parse(text).hooks?.PreToolUse ?? [];
   return entries.flatMap(({ matcher, hooks = [] }) =>
-    hooks.flatMap((hook) => {
-      const command = [hook.command, ...(hook.args ?? [])].join(" ").replace(/\$\{?CLAUDE_PROJECT_DIR\}?[\\/]/g, "");
+    hooks.map((hook) => {
+      const root = /"?(?:\$\{?CLAUDE_PROJECT_DIR\}?|\$\(git rev-parse --show-toplevel\))"?[\\/]/g;
+      const command = [hook.command, ...(hook.args ?? [])].join(" ").replace(root, "");
       const script = command.split(/[\s"']+/).find((word) => /\.(?:[cm]?[jt]s|sh|ps1|py|rb)$/.test(word));
-      const name = (script ?? command).replaceAll("\\", "/").replace(/^\.\//, "");
-      return callsMatching(matcher).map((calls) => `${name} (${calls})`);
+      return { name: (script ?? command).replaceAll("\\", "/").replace(/^\.\//, ""), matcher };
     }),
   );
 }
@@ -729,8 +790,12 @@ function hooksRefusal(cwd) {
   const root = topFolder(cwd);
   const clear = "Register each in `.codex/hooks.json` under `PreToolUse` too, for the same calls, and trust it (`/hooks`), or run this batch in Claude Code.";
   try {
-    const inCodex = new Set(toolHooks(path.join(root, ".codex", "hooks.json")));
-    const onlyClaude = toolHooks(path.join(root, ".claude", "settings.json")).filter((hook) => !inCodex.has(hook));
+    const inCodex = toolHooks(path.join(root, ".codex", "hooks.json"));
+    const onlyClaude = toolHooks(path.join(root, ".claude", "settings.json")).flatMap(({ name, matcher }) =>
+      callsMatching(matcher)
+        .filter((calls) => !inCodex.some((hook) => hook.name === name && codexCovers(hook.matcher, calls)))
+        .map((calls) => `${name} (${calls})`),
+    );
     if (onlyClaude.length === 0) return null;
     return { id: "hooks", reason: `only Claude Code runs these before a tool call: ${[...new Set(onlyClaude)].join(", ")}`, clear };
   } catch (error) {
@@ -738,27 +803,18 @@ function hooksRefusal(cwd) {
   }
 }
 
-const APPROVES = /\b(?:approv\w*|authori[sz]\w*)\b/i;
-const PERSON = /\b(?:users?|owners?|maintainers?|asked|(?<!pull )requests?|requested|approv\w*|authori[sz]\w*|permission|explicit\w*|told)\b/i;
-const NAMED = /\b(?:asked|(?<!pull )requests?|requested|explicit\w*)\b|\b(?:PRs?|pull requests?) (?:[\w']+ ){0,3}nam(?:es|ed)\b/i;
-const NEGATED = /\b(?:never|not|no|cannot)\b|n['’]t\b/i;
+// A merging guide is prose, and prose cannot be read for certain, so nothing in it is interpreted: the
+// repository's owner allows runs by writing this sentence, and without it none starts.
 const GRANT = "A delivery run's grant covers the pull requests it opens.";
 
-// Whether a paragraph or bullet lets a merge happen only when the user names it, as the consumers'
-// guides put it. One that says a delivery run may merge does not, and one that says it may not does.
-// Prose cannot be read for certain: `land` reads the guide in full too, every run.
-function limitsMerges(block) {
-  const sentences = block.split(/(?<=[.!?])[*_"'”)]*\s+/);
-  const aboutRuns = sentences.filter((sentence) => /\bdelivery runs?\b/i.test(sentence));
-  if (aboutRuns.some((sentence) => NEGATED.test(sentence))) return true;
-  if (aboutRuns.some((sentence) => /\b(?:covers?|may|can)\b/i.test(sentence))) return false;
-  return sentences.some((sentence) => {
-    const merges = /\b(?:merg|land)\w*/i.test(sentence);
-    const approves = APPROVES.test(sentence);
-    if (/\bonly\b/i.test(sentence) && ((merges && PERSON.test(sentence)) || ((merges || approves) && NAMED.test(sentence)))) return true;
-    if (approves && /\bcovers?\b/i.test(sentence) && NAMED.test(sentence)) return true;
-    if (approves && merges && /\b(?:needs?|requires?)\b/i.test(sentence)) return true;
-    return merges && NEGATED.test(sentence) && /\b(?:without|unless|until)\b/i.test(sentence) && PERSON.test(sentence);
+// Whether the guide says so as a sentence of its own, in any paragraph or bullet, however it is
+// wrapped. Quoted, inside a longer sentence, in a code block or in a comment, it says nothing.
+function allowsRuns(guide) {
+  const text = guide.replaceAll("\r\n", "\n").replace(/<!--[^]*?-->/g, "").replace(/^ {0,3}(`{3,}|~{3,})[^]*?^ {0,3}\1/gm, "");
+  return text.split(/\n[ \t]*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/).some((block) => {
+    const said = block.replace(LIST_ITEM, "").trim().replace(/\s+/g, " ").replaceAll("’", "'");
+    const at = said.indexOf(GRANT);
+    return at >= 0 && /(?:^|[.!?][*_)"'”]*\s)[*_]*$/.test(said.slice(0, at));
   });
 }
 
@@ -766,12 +822,10 @@ function guideRefusal({ file, text }) {
   const refuse = (reason, clear) => ({ id: "merging-guide", reason, clear });
   if (file === null) return refuse("`## Guide` in docs/agents/merging.md does not start with the guide's path", "Write the path first, from the repository root.");
   if (text === null) return refuse(`the merging guide ${file} is not on main, or is too long to read whole`, "Correct `## Guide` in docs/agents/merging.md.");
-  const blocks = text.replaceAll("\r\n", "\n").split(/\n[ \t]*\n|\n(?=[ \t]*(?:[-*]|\d+\.)[ \t])/);
-  const limit = blocks.map((block) => block.trim().replace(/\s+/g, " ")).find(limitsMerges);
-  if (!limit) return null;
+  if (allowsRuns(text)) return null;
   return refuse(
-    `${file} allows only merges the user names, or keeps delivery runs out: "${limit.slice(0, 200)}"`,
-    `To opt the repository in, add this to that same paragraph or bullet, and merge the change: "${GRANT}"`,
+    `the merging guide ${file} does not say that a delivery run may merge its own pull requests`,
+    `If the user agrees, add this sentence to it exactly, and merge the change: "${GRANT}"`,
   );
 }
 

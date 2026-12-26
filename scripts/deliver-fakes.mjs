@@ -18,6 +18,9 @@ export const HELD = `# Delivery
 
 export const TICKET = "## What to build\n\nA widget.\n\n## Acceptance criteria\n\n- [ ] It turns.\n";
 
+// The sentence a merging guide needs before a run may start. Every GitHub here has it unless told not to.
+export const GRANT = "A delivery run's grant covers the pull requests it opens.";
+
 // `by`, `editedBy` and `renamedBy` take GONE for a deleted account, which GitHub gives as null.
 export const GONE = "(deleted)";
 const account = (login) => (login === GONE ? null : { login });
@@ -69,6 +72,8 @@ export const commit = (messageHeadline, checks, oid = MAIN) => ({
   statusCheckRollup: checks.length === 0 ? null : { state: "SUCCESS", contexts: { totalCount: checks.length, nodes: checks } },
 });
 
+// `files` holds the files on `main` by name, null for one that is absent; `truncated` names those
+// GitHub cuts short.
 export function fakeGitHub({
   issues = [],
   pulls = [],
@@ -77,14 +82,16 @@ export function fakeGitHub({
   viewer = OWNER,
   commentsPerPage = 100,
   pullsPerPage = 100,
+  truncated = [],
 } = {}) {
+  const present = Object.entries({ "merging.md": `# Merging\n\n${GRANT}\n`, ...files }).filter(([, text]) => text !== null);
   const byNumber = new Map(issues.map((entry) => [entry.number, entry]));
   const page = (entry, from = 0) => ({
     pageInfo: { hasNextPage: from + commentsPerPage < entry.comments.length, endCursor: String(from + commentsPerPage) },
     nodes: entry.comments.slice(from, from + commentsPerPage),
   });
   const withState = ({ nodes }) => ({ nodes: nodes.map((ref) => ({ state: byNumber.get(ref.number)?.state ?? "OPEN", ...ref })) });
-  const blob = (text) => ({ text, isTruncated: false });
+  const blob = ([name, text]) => ({ text, isTruncated: truncated.includes(name) });
   const answers = {
     Main: () => ({
       viewer: { login: viewer },
@@ -95,15 +102,16 @@ export function fakeGitHub({
           name: "main",
           target: {
             oid: commits[0].oid,
-            settings: { object: { entries: Object.entries(files).filter(([name]) => !name.includes("/")).map(([name, text]) => ({ name, object: blob(text) })) } },
+            settings: { object: { entries: present.filter(([name]) => !name.includes("/")).map((file) => ({ name: file[0], object: blob(file) })) } },
             history: { nodes: commits },
           },
         },
       },
     }),
     File: ({ expression }) => {
-      const text = files[expression.slice(expression.indexOf(":") + 1)];
-      return { repository: { object: text === undefined ? null : blob(text) } };
+      // Only the commit that was planned from has the files.
+      const file = present.find(([name]) => expression === `${commits[0].oid}:${name}`);
+      return { repository: { object: file ? blob(file) : null } };
     },
     Pulls: ({ after }) => {
       const from = Number(after ?? 0);

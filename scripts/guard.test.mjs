@@ -1061,6 +1061,7 @@ test("parsePayload rejects what is not a payload object", () => {
   });
   assert.equal(parsePayload('{"permission_mode":"auto"}').mode, "auto");
   assert.equal(parsePayload('{"permission_mode":7}').mode, null);
+  assert.equal(parsePayload('{"permission_mode":""}').mode, null);
   assert.equal(parsePayload('{"session_id":""}').session, null);
   assert.equal(parsePayload('{"session_id":7}').session, null);
   assert.equal(edit("Read", { file_path: "/repo/.claude/skills/x" }), null);

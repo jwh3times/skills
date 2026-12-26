@@ -410,7 +410,8 @@ unless the maintainer lifts them for a run) and `Always held paths` (migrations 
 or regex bullets with a reason, as the guard's rules are written. Neither has a default, and a
 missing one refuses the run, so writing the file is how a repository opts in. No skill installs the
 definition until skills#269 adds `deliver`'s `SKILL.md`, which also adds `deliver` to the **Read by**
-lines of the settings its preflight reads: `Private companion`, `Guide` (`merging`) and `Scheme`.
+lines of the settings its preflight takes: `Private companion`, `Guide` (`merging`), `Scheme`, and
+`Public repository`, which the skill passes as `--repo`.
 
 ### `docs/agents/handoffs.md` — repo part of handoff/lets-go/what-next
 
@@ -1164,12 +1165,13 @@ per-project install and the shared scripts are recorded under Architecture.
     - **The run record** (built 2026-12-25, skills#263) is `deliver/run.json` in the Git directory a
       clone's worktrees share, so a clone has one run at most and the record is never committed.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
-      the owning session's id, the start time, the `main` commit planned from, the tickets in order,
-      the ones left out, the maintainer's answers, and both held-path lists with what was lifted
-      (skills#265), so a change to the lists that lands during the run does not reach it. Of a ticket's
-      text it holds only the title: the rest is read again when the ticket starts. The guard finds and reads it from files, with
-      no git call, and only when it is about to ask. The two scripts install apart, so each names the
-      path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
+      the owning session's id, the start time, the repository, the `main` commit planned from, the
+      tickets in order, the ones left out, the maintainer's answers, and both held-path lists with
+      what was lifted (skills#265), so a change to the lists that lands during the run does not reach
+      it. Of a ticket's text it holds only the title: the rest is to be read again when the ticket
+      starts (skills#266). The guard finds and reads the record from files, with no git call, and
+      only when it is about to ask. The two scripts install apart, so each names the path, and
+      `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
       a record it cannot read, in every session, and for a call that names no session. Ending another
       session's run, or clearing an unreadable record, takes `end --force`, on the user's word. The
       folder has no `SKILL.md` until skills#269, so nothing installs it.
@@ -1183,22 +1185,29 @@ per-project install and the shared scripts are recorded under Architecture.
         since a stamp's `[skip ci]` leaves it few checks of its own or none. A merge no check has
         reported on refuses, one merged with `[skip ci]` included. A skipped check is no result:
         valleys-at-ashebrook-hoa's stamps carry a skipped deploy that would hide a failed one below.
-      - **Only the owner's text is a ticket**: a body, title or comment counts when the owner's account
-        wrote it and made its last edit. The rest comes back apart, clipped, under `otherText`. A
-        blocker or child in another repository is mentioned without its name, which may be private.
-      - **A blocker in a ticket's text counts like a linked one**, under `Blocked by` or on a line
-        starting with it. One in another repository leaves the ticket out, since it is not checked.
+      - **Only the owner's text is a ticket**: a body or comment counts when the owner's account wrote
+        it and made its last edit, and a title when that account set it last. The rest comes back
+        apart, clipped, under `otherText`. A blocker or child in another repository is mentioned
+        without its name, which may be private.
+      - **A blocker in a ticket's text counts like a linked one**, under a `Blocked by` heading of any
+        level, or on a line starting with those words and in the list under it. One in another
+        repository leaves the ticket out, since it is not checked.
       - **The forecast reads words, not intentions.** It matches paths a ticket names, and the words
         of the last folder or file a pattern spells out, from five letters up. It decides only what
         is asked about.
-      - **The merging guide is prose, so its check is a heuristic**: a sentence that leaves merges to
-        the user's request or approval refuses the run, unless its paragraph says a delivery run's
-        grant covers them. A sentence saying what a run may not do refuses it too. Tried on all 13
-        checkouts of consumers on GitHub on 2026-12-26, it refused apexracers, caitlyn-holland-vip,
-        LeaseBook, PressGolf and speed-of-light, and no other. `land` still reads the guide.
+      - **A missing setting is found from its definition**, in the installed skills a run follows. A
+        **Default** that gives some schemes no value is recognized only by its wording:
+        `Otherwise there is none`, or a `` - `<scheme>` — there is none `` bullet, as
+        `settings/releases.md` has them.
+      - **The merging guide has to hold one exact sentence**, "A delivery run's grant covers the pull
+        requests it opens.", or the run is refused. The first version read the guide's prose for
+        rules that leave merges to the user. It passed "Keep delivery runs out of this repository",
+        and several consumers' rules that the owner says when to merge, so on 2026-12-26 the
+        maintainer chose the sentence instead. Every consumer needs it, as each needs its held paths.
+        `land` still reads the guide.
       - **In Codex, a hook that Claude Code runs before a tool call must run there too**, by script and
-        by kind of call (shell commands, file edits), or the run is refused. Until skills#264
-        registers the guard in Codex, that refuses every repository.
+        by kind of call (shell commands, file edits, and any other its matcher names), or the run is
+        refused. Until skills#264 registers the guard in Codex, that refuses every repository.
       - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
         `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
         the user answers, so there the reviewer in its `config.toml` is read as well.
