@@ -41,6 +41,7 @@ function fakeCtx({ platform = "linux", root = "/repo", files = {}, dirs = [], gi
     cwd: root,
     calls,
     exists: (p) => fileMap.has(key(p)) || dirSet.has(key(p)),
+    missing: (p) => !fileMap.has(key(p)) && !dirSet.has(key(p)),
     readFile: (p) => fileMap.get(key(p)) ?? null,
     git: (dir, args) => {
       calls.push(`${dir}: git ${args.join(" ")}`);
@@ -1104,6 +1105,18 @@ test("a worktree reads the run record of the clone it belongs to", () => {
   assert.equal(inWorktree("../repo/.git/worktrees/wt", "/repo/.git"), "deny");
 });
 
+test("a worktree made through a network path reads its clone's run record", () => {
+  const shared = "//server/share/repo/.git";
+  const files = {
+    "C:/wt/.git": `gitdir: ${shared}/worktrees/wt\n`,
+    [`${shared}/worktrees/wt/commondir`]: "../..\n",
+    [`${shared}/deliver/run.json`]: RUN[RECORD],
+  };
+  const ctx = fakeCtx({ platform: "win32", root: "C:/wt", files, git: DIRTY });
+  const payload = { tool: "Bash", input: { command: "git reset --hard" }, cwd: "C:\\wt", session: "runner" };
+  assert.equal(outcome(evaluate(payload, ctx)), "deny");
+});
+
 test("a run record the guard cannot read counts as a run in every session, and says how to clear it", () => {
   for (const text of ["", "{", "null", "[]", "{}", '{"session":""}', '{"session":7}']) {
     const result = duringRun("git reset --hard", "anyone", { files: { [RECORD]: text } });
@@ -1181,10 +1194,25 @@ test("spawned: a guard that fails during a delivery run denies instead of asking
   });
 });
 
+test("spawned: a guard that cannot read its surroundings never lets the call through", () => {
+  withRepo((root) => {
+    const judged = (broken, command) => {
+      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: root });
+      const args = ["--import", `data:text/javascript,${broken}`, path.join(root, "scripts", "guard.mjs")];
+      return hookOutput(spawnSync(process.execPath, args, { input, encoding: "utf8" }))?.permissionDecision;
+    };
+    const deletedFolder = "process.cwd=()=>{throw new Error('uv_cwd')}";
+    assert.equal(judged(deletedFolder, "git push --force origin feat/x"), "deny");
+    assert.equal(judged(deletedFolder, "git clean -xfd"), "ask");
+    const noHome = "import os from 'node:os';os.homedir=()=>{throw new Error('no home')}";
+    assert.equal(judged(noHome, "git push --force origin feat/x"), "ask");
+  });
+});
+
 test("spawned: a repository's own hook gets the guard's answer about a run", () => {
   withRepo((root) => {
     const ask = (...session) => {
-      const result = runGuard(root, "", ["--run-active", ...session]);
+      const result = runGuard(root, "", ["--delivery-run", ...session]);
       assert.equal(result.status, 0);
       return JSON.parse(result.stdout);
     };

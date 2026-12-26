@@ -887,7 +887,9 @@ per-project install and the shared scripts are recorded under Architecture.
     - **Deny the clearly wrong, ask the risky.** Denied, with the reason sent to the agent: edits
       under `.claude/skills/` or `.codex/agents/` where `sync-agents.mjs` generates them, under an
       `.agents/skills/<name>/` that `skills-lock.json` lists, or overlapping a shared block in
-      `AGENTS.md`; a force-push; `gh pr merge` with `--admin`, `--squash`, `--rebase` or `--auto`.
+      `AGENTS.md`; a force-push; `gh pr merge` with `--admin`, `--squash`, `--rebase` or `--auto`;
+      and `deliver.mjs prove-guard` (skills#263). During a delivery run, everything below that asks
+      is denied instead, an internal error and text it cannot parse included (Decision 18).
       Asked: a push landing on the project's own `main`, a remote delete, a `git branch -D` that
       loses commits (both narrowed in skills#253, below), `git clean -x`, and the commands that
       discard work (`checkout` of paths, `restore`, `reset --hard`,
@@ -1150,7 +1152,7 @@ per-project install and the shared scripts are recorded under Architecture.
       resolved before the guard says it cannot tell. Discarding uncommitted work still asks: about 76
       of those 94 prompts were one generated file that TirelessInvest tracked, and they ended when
       it stopped on 2026-12-06. The denials stay as they are.
-    - **The run record** (built 2026-12-26, skills#263) is `deliver/run.json` in the Git directory a
+    - **The run record** (built 2026-12-25, skills#263) is `deliver/run.json` in the Git directory a
       clone's worktrees share, so a clone has one run at most and the record is never committed.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists, and holds
       the owning session's id and the start time so far. The guard finds and reads it from files, with
@@ -1161,9 +1163,11 @@ per-project install and the shared scripts are recorded under Architecture.
       folder has no `SKILL.md` until skills#269, so nothing installs it.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason. If it executes, no guard is on, and it fails saying so.
+      Only the plain command is sure to be denied: behind a PowerShell assignment or `npx` it runs, and
+      the run is refused, which is the safe mistake.
     - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling. The guard's
       own failure is denied then too. A repository's own hook gets the same answer from
-      `guard.mjs --run-active <session id>` (`settings/guard.md`).
+      `guard.mjs --delivery-run <session id>` (`settings/guard.md`).
       valleys-at-ashebrook-hoa's own production hook does the same, and stops asking about commands
       that only read local files or issues, or run npm scripts it can work out. It still asks for
       deploys, migrations, secrets and queries on the live database, and starts asking for exports

@@ -6,7 +6,7 @@
 //   node scripts/guard.mjs          # PreToolUse: payload on stdin, a decision on stdout
 //   node scripts/guard.mjs --post   # PostToolUse: warns when a file just written holds a NUL byte
 //   node scripts/guard.mjs --check  # validate docs/agents/guard.md; exit 1 when it is malformed
-//   node scripts/guard.mjs --run-active <session id>  # is a delivery run active for this session?
+//   node scripts/guard.mjs --delivery-run <session id>  # is one active for this session?
 //
 // A hit denies (the reason goes to the agent) or asks (the reason goes to the user); a Windows
 // shell hazard only warns, as additional context. No finding prints nothing, and `allow` is never
@@ -24,7 +24,7 @@
 // This file is shared verbatim across repositories. Change it in jwh3times/skills, copy it to all.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1690,9 +1690,11 @@ function sharedGitDir(ctx) {
   const dotGit = `${ctx.root.replace(/\/$/, "")}/.git`;
   const pointer = ctx.readFile(dotGit);
   if (!pointer?.startsWith("gitdir:")) return dotGit;
-  const own = resolvePath(ctx.root, pointer.slice("gitdir:".length).trim(), { platform: ctx.platform });
-  const shared = own === null ? null : ctx.readFile(`${own}/commondir`);
-  return shared === null ? own : resolvePath(own, shared.trim(), { platform: ctx.platform });
+  // Git writes real paths here, so they are not read as a shell's words (`resolvePath`).
+  const from = (base, file) => slashes(pathApi(ctx.platform).resolve(base, file.trim()));
+  const own = from(ctx.root, pointer.slice("gitdir:".length));
+  const shared = ctx.readFile(`${own}/commondir`);
+  return shared === null ? own : from(own, shared);
 }
 
 // The session a run record names, or null when the record cannot be read.
@@ -1709,12 +1711,9 @@ function runOwner(text) {
 // every session, and so does a run when the session is unknown: a wrong denial costs a parked
 // ticket, a wrong prompt stalls a run nobody is watching.
 export function deliveryRun(ctx, session) {
-  const none = { active: false, problem: null };
-  const dir = sharedGitDir(ctx);
-  if (dir === null) return none;
-  const record = `${dir}/${RUN_RECORD}`;
+  const record = `${sharedGitDir(ctx)}/${RUN_RECORD}`;
   const text = ctx.readFile(record);
-  if (text === null && !ctx.exists(record)) return none;
+  if (text === null && ctx.missing(record)) return { active: false, problem: null };
   const owner = runOwner(text);
   if (owner !== null) return { active: session === null || session === owner, problem: null };
   const problem = `The delivery run record ${record} cannot be read, so every session counts as in a run. If the user confirms that no run is going, clear it with \`node .agents/skills/deliver/deliver.mjs end --force\`, or delete that file.`;
@@ -1727,7 +1726,7 @@ function denyDuringRun(result, session, ctx) {
   const { active, problem } = deliveryRun(ctx, session);
   if (!active) return result;
   const why = problem ?? "A delivery run is active in this session, so nobody is there to answer.";
-  const reason = `[guard run] Denied, not asked. ${why} The guard would have asked:\n${result.reason}\nIf the ticket cannot go on without this, park the ticket.`;
+  const reason = `[guard delivery-run] Denied, not asked. ${why} The guard would have asked:\n${result.reason}\nIf the ticket cannot go on without this, park the ticket.`;
   return { ...result, decision: "deny", reason };
 }
 
@@ -1945,7 +1944,8 @@ function unparsedFindings(text, why, settings) {
 }
 
 // The decision for one hook payload. `ctx` carries every side effect: platform, home, the project
-// root, `exists`, `readFile` (text or null) and `git(dir, args)` (stdout or null).
+// root, `exists`, `missing` (certainly not there, where `exists` is also false for a file it may not
+// see), `readFile` (text or null) and `git(dir, args)` (stdout or null).
 export function evaluate(payload, ctx, { post = false } = {}) {
   return denyDuringRun(judge(payload, ctx, post), payload.session ?? null, ctx);
 }
@@ -1977,13 +1977,30 @@ function judge(payload, ctx, post) {
 
 // --- Main ----------------------------------------------------------------------------------------
 
+// The working directory, or null when it cannot be read, as once it is deleted.
+function workingDirectory() {
+  try {
+    return slashes(process.cwd());
+  } catch {
+    return null;
+  }
+}
+
 export function defaultContext({ gitBudget = GIT_BUDGET_MS } = {}) {
   return {
     platform: process.platform,
     home: os.homedir(),
     root: slashes(defaultRoot),
-    cwd: slashes(process.cwd()),
+    cwd: workingDirectory(),
     exists: (file) => existsSync(file),
+    missing: (file) => {
+      try {
+        lstatSync(file);
+        return false;
+      } catch (error) {
+        return error.code === "ENOENT";
+      }
+    },
     readFile: (file) => {
       try {
         return readFileSync(file, "utf8");
@@ -2040,23 +2057,27 @@ function check() {
 
 function main(argv) {
   if (argv.includes("--check")) return check();
-  const runAt = argv.indexOf("--run-active");
+  const runAt = argv.indexOf("--delivery-run");
   if (runAt >= 0) {
     console.log(JSON.stringify(deliveryRun(defaultContext(), argv[runAt + 1] || null)));
     return 0;
   }
   const post = argv.includes("--post");
   const event = post ? "PostToolUse" : "PreToolUse";
-  const ctx = defaultContext();
+  let ctx = null;
   let session = null;
   let output;
   try {
+    ctx = defaultContext();
     const payload = parsePayload(readStdin());
     session = payload.session;
     output = render(evaluate(payload, ctx, { post }), event);
   } catch (error) {
     const reason = `[guard] guard failed: ${error?.message ?? error}`;
-    output = render(post ? { decision: null, context: reason } : denyDuringRun({ decision: "ask", reason }, session, ctx), event);
+    const failed = { decision: "ask", reason };
+    if (post) output = render({ decision: null, context: reason }, event);
+    // Without a context there is no telling whether a run is active, so it asks.
+    else output = render(ctx === null ? failed : denyDuringRun(failed, session, ctx), event);
   }
   if (output) process.stdout.write(`${output}\n`);
   return 0;

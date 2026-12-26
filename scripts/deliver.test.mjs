@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -76,24 +76,40 @@ test("only the session that owns a run ends it, unless forced", () => {
   });
 });
 
-test("a record that cannot be read counts as an active run, and only a forced end clears it", () => {
-  withClone(({ run, record }) => {
-    mkdirSync(path.dirname(record));
-    for (const text of ["", "{", "null", '{"startedAt":"x"}']) {
-      writeFileSync(record, text);
+// Ways a record can be there and not be readable. Windows cannot make the last two without rights
+// a test should not need, or calls them missing.
+const DAMAGED = [
+  ...["", "{", "null", '{"startedAt":"x"}', '{"session":""}'].map((text) => [
+    JSON.stringify(text),
+    (record) => writeFileSync(record, text),
+  ]),
+  ["a folder in its place", (record) => mkdirSync(record)],
+  ...(process.platform === "win32"
+    ? []
+    : [
+        ["a link to nothing", (record) => symlinkSync("nowhere", record)],
+        ["a file where its folder belongs", (record) => {
+          rmdirSync(path.dirname(record));
+          writeFileSync(path.dirname(record), "");
+        }],
+      ]),
+];
+
+test("a record that cannot be read counts as an active run, for the guard too, and only a forced end clears it", () => {
+  withClone(({ clone, run, record }) => {
+    for (const [name, damage] of DAMAGED) {
+      mkdirSync(path.dirname(record));
+      damage(record);
       const status = run("status");
-      assert.deepEqual([status.active, status.run], [true, null], text);
-      assert.match(status.problem, /cannot be read.*end --force/);
-      assert.throws(() => run("start", "--session", "runner"), /cannot be read.*end --force/);
-      assert.throws(() => run("end", "--session", "runner"), /cannot be read.*end --force/);
-      assert.deepEqual(run("end", "--force"), { ended: true, run: null });
-      assert.equal(run("status").active, false);
+      assert.deepEqual([status.active, status.run], [true, null], name);
+      assert.match(status.problem, /cannot be read.*end --force/, name);
+      assert.equal(deliveryRun(guardIn(clone), "anyone").active, true, name);
+      assert.throws(() => run("start", "--session", "runner"), /cannot be read.*end --force/, name);
+      assert.throws(() => run("end", "--session", "runner"), /cannot be read.*end --force/, name);
+      assert.deepEqual(run("end", "--force"), { ended: true, run: null }, name);
+      assert.equal(run("status").active, false, name);
+      assert.equal(deliveryRun(guardIn(clone), "anyone").active, false, name);
     }
-    // There, but unreadable: a folder in its place stands in for a permission error too.
-    mkdirSync(record);
-    assert.match(run("status").problem ?? "", /cannot be read/);
-    assert.equal(run("end", "--force").ended, true);
-    assert.equal(run("status").active, false);
   });
 });
 

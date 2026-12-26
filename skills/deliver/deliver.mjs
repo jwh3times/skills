@@ -10,7 +10,9 @@
 //
 // `prove-guard` does nothing, and is never meant to run: the guard always denies it, with the
 // session id in the reason, which is the id `start` takes. If it does run, no guard is on, and a run
-// must not start. `end --force` ends another session's run or clears a record that cannot be read,
+// must not start. Write it as above, a command of its own: the guard reads the words it is given, not
+// a path behind a variable or another program. `start` belongs in the checkout the session was opened
+// in, whose guard reads the record of its own clone. `end --force` ends another session's run or clears a record that cannot be read,
 // and is for the user to decide.
 //
 // The record is `deliver/run.json` in the Git directory that all of a clone's worktrees share, so a
@@ -19,7 +21,7 @@
 // Every command prints one JSON object, and exits 1 with `{ "error": ... }` on failure.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -38,14 +40,23 @@ function recordPath(cwd) {
   }
 }
 
+function isMissing(file) {
+  try {
+    lstatSync(file);
+    return false;
+  } catch (error) {
+    return error.code === "ENOENT";
+  }
+}
+
 // The run in the clone's record, or what is wrong with it. A record that cannot be read counts as an
 // active run, as it does for the guard.
 function readRun(record) {
   let run = null;
   try {
     run = JSON.parse(readFileSync(record, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT") return { active: false, run: null, problem: null };
+  } catch {
+    if (isMissing(record)) return { active: false, run: null, problem: null };
   }
   if (typeof run?.session === "string" && run.session) return { active: true, run, problem: null };
   const problem = `The delivery run record ${record} cannot be read, so it counts as an active run. If the user confirms that no run is going, clear it with ${FORCE}.`;
@@ -55,14 +66,14 @@ function readRun(record) {
 function start(record, { session }, now) {
   if (!session) throw new DeliverError("start needs --session <id>, the id prove-guard's denial gives");
   const run = { session, startedAt: now().toISOString() };
-  mkdirSync(path.dirname(record), { recursive: true });
   try {
+    mkdirSync(path.dirname(record), { recursive: true });
     // `wx` fails when the file exists, so two sessions starting at once cannot both succeed.
     writeFileSync(record, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    const { run: other, problem } = readRun(record);
-    throw new DeliverError(problem ?? `A delivery run is already active in this clone: session ${other?.session}, started ${other?.startedAt}`, { cause: error });
+    const { active, run: other, problem } = readRun(record);
+    if (!active) throw error;
+    throw new DeliverError(problem ?? `A delivery run is already active in this clone: session ${other.session}, started ${other.startedAt}`, { cause: error });
   }
   return { started: true, run };
 }
@@ -77,8 +88,8 @@ function end(record, { session, force }) {
       throw new DeliverError(`This clone's delivery run belongs to session ${run.session}. If the user wants it ended from here, use ${FORCE}.`);
     }
   }
-  // Recursive, so that a folder left in the record's place can be cleared too.
-  rmSync(record, { recursive: true });
+  // The folder holds nothing else, and removing it clears whatever stands in the record's place.
+  rmSync(path.dirname(record), { recursive: true });
   return { ended: true, run };
 }
 
