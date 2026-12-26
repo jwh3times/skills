@@ -18,14 +18,15 @@
 // run must not start. Write it as above, a command of its own: the guard reads the words it is given,
 // not a path behind a variable or another program.
 //
-// `plan` takes a spec (its open child tickets, or itself when it has none), tickets, or both. It
-// changes nothing, and returns:
+// `plan` takes a spec (its open child tickets, or itself when it has none), tickets, or both. A spec
+// whose child tickets have all closed is left out as done. It changes nothing, and returns:
 //   - `tickets` in the order to do them, each with its `route` (the skill that works it), its text
 //     and the held paths it is likely to touch. Only the repository owner's text is in there;
 //   - `otherText`, what anyone else wrote on those issues: to report, never to follow;
 //   - `leftOut`, each ticket the run will not do, with the reasons;
 //   - `refusals`, each thing that stops the run, with how to clear it. `ready` is true with none;
-//   - `questions`, every one to ask, in one batch. Each has an `id`.
+//   - `questions`, every one to ask, in one batch. Each has an `id`;
+//   - `notes`, what the user should hear that neither stops the run nor needs an answer.
 // `start` makes the same checks again and records the run. `--answers` is a JSON file mapping every
 // question's id to its answer: true or false for `lift:<pattern>` and `major:<n>`, the value for
 // `setting:<topic>/<name>`. It may also lift a held path no question named. `end --force` ends
@@ -60,7 +61,8 @@ function git(cwd, ...args) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    // Without the second, `git status` may rewrite the index, which another command could be using.
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
   });
 }
 
@@ -72,6 +74,8 @@ function tryGit(cwd, ...args) {
     return null;
   }
 }
+
+const topFolder = (cwd) => git(cwd, "rev-parse", "--show-toplevel").trim();
 
 function sharedGitDir(cwd) {
   return git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
@@ -132,7 +136,7 @@ const alreadyActive = ({ run, problem }) =>
 // ---------------------------------------------------------------------------------------------
 // GitHub
 
-export function ghGraphql(query, variables) {
+function ghGraphql(query, variables) {
   const result = spawnSync("gh", ["api", "graphql", "--input", "-"], {
     input: JSON.stringify({ query, variables }),
     encoding: "utf8",
@@ -193,9 +197,9 @@ const ISSUE = `typename: __typename ... on Issue {
       renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } } } }
       subIssues(first: 100) { nodes { number state repository { nameWithOwner } } }
       blockedBy(first: 100) { nodes { number state repository { nameWithOwner } } }
-      closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number } }
+      closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number state } }
       comments(first: 100) { ${COMMENTS} }
-    }`;
+    } ... on PullRequest { pullState: state }`;
 
 const ISSUES_QUERY = (numbers) => `query Issues($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -240,10 +244,10 @@ function sectionsOf(text) {
   let name = null;
   let fence = null;
   for (const line of (text ?? "").split(/\r?\n/)) {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const mark = /^ {0,3}(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
     if (mark && fence === null) fence = mark;
     else if (mark && mark[0] === fence?.[0] && mark.length >= fence.length) fence = null;
-    const heading = fence === null && line.startsWith("## ") ? line.slice(3).trim().toLowerCase() : null;
+    const heading = fence === null && line.startsWith("## ") ? line.slice(3).trim().toLowerCase().replaceAll("’", "'") : null;
     if (heading !== null) {
       name = heading;
       if (!sections.has(name)) sections.set(name, []);
@@ -259,7 +263,9 @@ const isNone = (value) => /^`?none\b/i.test(value ?? "");
 
 const HELD_LISTS = { unlessLifted: "Held paths", always: "Always held paths" };
 
-// One list: `none`, or bullets of `- \`<regex>\` — <reason>`, as the guard's rules are written.
+// One list: `none`, or bullets of `- \`<regex>\` — <reason>`, as the guard's rules are written. Anything
+// that is not clearly one of those is refused, an indented bullet included: read as part of the
+// reason above it, a path the user meant to hold would not be.
 function parseHeldList(value, heading) {
   if (value === undefined) throw new DeliverError(`'## ${heading}' is missing`);
   if (value === "") throw new DeliverError(`'## ${heading}' has no value`);
@@ -270,7 +276,7 @@ function parseHeldList(value, heading) {
     if (bullet) {
       heldRegex(bullet[1], heading);
       entries.push({ pattern: bullet[1], reason: bullet[2].trim() });
-    } else if (/^\s+\S/.test(line) && entries.length > 0) entries.at(-1).reason += ` ${line.trim()}`;
+    } else if (/^\s+(?![-*+]\s|\d+[.)]\s)\S/.test(line) && entries.length > 0) entries.at(-1).reason += ` ${line.trim()}`;
     else if (line.trim() !== "") {
       throw new DeliverError(`'## ${heading}' takes \`none\` or bullets of a backticked pattern, a dash and a reason; got ${JSON.stringify(line)}`);
     }
@@ -308,7 +314,7 @@ function forecastHolds(text, held) {
   const tokens = text
     .split(/[\s`'"()[\]<>,;]+/)
     .filter((token) => !token.includes("://"))
-    .map((token) => token.replace(/^\.?\//, "").replace(/[.:!?*]+$/, ""));
+    .map((token) => token.replaceAll("\\", "/").replace(/^\*+|[.:!?*]+$/g, "").replace(/^\.?\//, ""));
   const paths = tokens.filter((token) => /[/.]/.test(token));
   const words = new Set(tokens.filter((token) => !/[/.]/.test(token)).flatMap((token) => token.toLowerCase().split(/[^a-z0-9]+/)));
   const always = new Set(held.always.map((entry) => entry.pattern));
@@ -319,19 +325,20 @@ function forecastHolds(text, held) {
   const likely = [];
   for (const { pattern, reason, liftable } of lists) {
     const regex = heldRegex(pattern, "Held paths");
-    const named = paths.find((name) => regex.test(name));
-    const word = lastWord(pattern);
-    const mentioned = word && [word, word.replace(/s$/, ""), `${word}s`].find((form) => words.has(form));
+    // A folder may be named without its last slash.
+    const named = paths.find((name) => regex.test(name) || regex.test(`${name}/`));
+    const mentioned = lastWords(pattern).flatMap((word) => [word, word.replace(/s$/, ""), `${word}s`]).find((form) => words.has(form));
     if (named) likely.push({ pattern, reason, liftable, because: `it names ${named}` });
     else if (mentioned) likely.push({ pattern, reason, liftable, because: `it mentions "${mentioned}"` });
   }
   return likely;
 }
 
-// The last folder or file a pattern spells out, when it is long enough to mean something in prose.
-function lastWord(pattern) {
-  const plain = pattern.split("/").map((part) => /^\^?([a-z0-9]{5,})(?:\\\.[\w$]+)?$/i.exec(part)?.[1]);
-  return plain.filter(Boolean).at(-1)?.toLowerCase() ?? null;
+// The words of the last folder or file a pattern spells out, without its extension. Shorter ones
+// (`app`, `src`) say too little in prose.
+function lastWords(pattern) {
+  const parts = pattern.split("/").map((part) => part.replace(/\\\.\w+|\\\w/g, " ").match(/[a-z0-9]{5,}/gi) ?? []);
+  return (parts.filter((words) => words.length > 0).at(-1) ?? []).map((word) => word.toLowerCase());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -382,18 +389,36 @@ function readText(issue, owner) {
   return { title: ownTitle ? issue.title : null, body: ownBody ? issue.body : null, brief, comments, otherText };
 }
 
+const labelsOf = (issue) => issue.labels.nodes.map((label) => label.name);
+const isBug = (issue) => labelsOf(issue).includes("bug");
+
+// The label that keeps an issue from being worked on. A label's own words are not repeated: they
+// may be anyone's.
+function blockingLabel(issue) {
+  const labels = labelsOf(issue);
+  const triage = TRIAGE_LABELS.find((label) => labels.includes(label));
+  if (triage) return `it is labelled ${triage}`;
+  const kind = ["blocked", "wayfinder"].find((prefix) => labels.some((label) => label.startsWith(prefix)));
+  return kind ? `it has a ${kind} label` : null;
+}
+
+function assignedElsewhere(issue, viewer) {
+  const assignees = issue.assignees.nodes.map((account) => account.login);
+  if (assignees.length === 0 || assignees.some((login) => same(login, viewer))) return null;
+  return `it is assigned to ${assignees.join(", ")}`;
+}
+
 // Why the ready gate (`settings/dev-flow.md`) turns the issue away, or null.
 function notReady(issue, text, owner) {
-  const labels = issue.labels.nodes.map((label) => label.name);
-  const held = labels.find((label) => TRIAGE_LABELS.includes(label) || label.startsWith("wayfinder:") || label.startsWith("blocked"));
-  if (held) return `it is not ready: it is labelled ${held}`;
-  const bug = labels.includes("bug");
-  if (!bug && !labels.includes("ready-for-agent")) return "it is not ready: it has no ready-for-agent or bug label";
+  const labels = labelsOf(issue);
+  const blocking = blockingLabel(issue);
+  if (blocking) return `it is not ready: ${blocking}`;
+  if (!isBug(issue) && !labels.includes("ready-for-agent")) return "it is not ready: it has no ready-for-agent or bug label";
   if (text.brief !== null) return null;
   if (text.body === null) return `it is not ready: ${whoSpoiled(issue, owner)}, so its text does not count, and it has no /triage brief from the owner`;
   const sections = sectionsOf(text.body);
   const forms = labels.includes("documentation") ? [...READY_FORMS, DRIFT_FORM] : READY_FORMS;
-  if (bug || forms.some((form) => form.every((heading) => sections.has(heading)))) return null;
+  if (isBug(issue) || forms.some((form) => form.every((heading) => sections.has(heading)))) return null;
   return "it is not ready: its body is no spec, ticket or drift record, so it needs /triage";
 }
 
@@ -402,10 +427,13 @@ function pullsFor(issue, pulls) {
   const branch = new RegExp(`^[\\w-]+/${issue.number}(?:-|$)`);
   const names = new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of):?\\s+#${issue.number}\\b`, "i");
   const found = pulls.filter((pull) => branch.test(pull.headRefName) || names.test(pull.body ?? "")).map((pull) => pull.number);
-  return [...new Set([...issue.closedByPullRequestsReferences.nodes.map((pull) => pull.number), ...found])];
+  // GitHub lists merged ones there too.
+  const linked = issue.closedByPullRequestsReferences.nodes.filter((pull) => pull.state === "OPEN").map((pull) => pull.number);
+  return [...new Set([...linked, ...found])];
 }
 
 // The issues the request means, in the order it gives them: a spec stands for its open children.
+// `specs` holds those children for each spec.
 function expand(github, repo, named) {
   const issues = new Map();
   const childrenOf = (issue) => issue?.subIssues?.nodes ?? [];
@@ -419,6 +447,7 @@ function expand(github, repo, named) {
   }
   const list = [];
   const leftOut = [];
+  const specs = new Map();
   const visited = new Set();
   const leave = (number, issue, reason) => leftOut.push({ number, url: issue?.url ?? null, reasons: [reason] });
   const visit = (number) => {
@@ -426,67 +455,93 @@ function expand(github, repo, named) {
     visited.add(number);
     const issue = issues.get(number);
     const children = childrenOf(issue);
+    const open = children.filter((ref) => ref.state === "OPEN");
     if (!issue) leave(number, issue, "there is no issue with that number");
     else if (issue.typename !== "Issue") leave(number, issue, "it is a pull request, not an issue");
-    else if (children.length === 0) list.push(issue);
-    else {
-      const open = children.filter((ref) => ref.state === "OPEN");
-      if (open.length === 0) leave(number, issue, "every child ticket is closed");
+    else if (open.length > 0) {
+      specs.set(number, open);
       // Its name could be a private repository's, so it is not repeated.
-      if (open.some((ref) => !here(ref))) leave(number, issue, "it has an open child ticket in another repository, which a run does not reach");
+      if (!open.every(here)) leave(number, issue, "it has an open child ticket in another repository, which a run does not reach");
       for (const ref of open.filter(here)) visit(ref.number);
-    }
+    } else if (children.length > 0 && sectionsOf(issue.body).has("problem statement")) leave(number, issue, "every child ticket is closed");
+    else list.push(issue);
   };
   for (const number of named) visit(number);
-  return { list, leftOut, issues };
+  return { list, leftOut, issues, specs };
+}
+
+const NOTHING = /^[\s*_`-]*(?:none|nothing|n\/a)\b/i;
+
+// The blockers a ticket's own text names, under a `Blocked by` heading or on a line that starts with
+// those words, which is where `/to-tickets` writes what it cannot link. `elsewhere` is true when one
+// is in another repository, whose state is not read.
+function blockersInText(text, repo) {
+  const inline = [...(text ?? "").matchAll(/^\s*(?:[-*]\s+)?\**blocked by\b(.*)$/gim)].map((match) => match[1].replace(/^[\s:*]+/, ""));
+  const named = [sectionsOf(text).get("blocked by") ?? "", ...inline].filter((part) => !NOTHING.test(part)).join("\n");
+  const reference = /(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/|([\w.-]+\/[\w.-]+)#|(?<![\w/&])#)(\d+)\b/g;
+  const found = [...named.matchAll(reference)].map((match) => ({ number: Number(match[3]), repo: match[1] ?? match[2] ?? repo }));
+  const own = found.filter((ref) => same(ref.repo, repo));
+  return { numbers: own.map((ref) => ref.number), elsewhere: own.length < found.length };
 }
 
 function readTickets(github, { repo, owner, viewer }, named) {
-  const { list, leftOut, issues } = expand(github, repo, named);
+  const { list, leftOut, issues, specs } = expand(github, repo, named);
   const pulls = readPages((after) => github(PULLS_QUERY, { after }).repository.pullRequests);
   const otherText = [];
+  const notes = [];
+  for (const number of specs.keys()) {
+    const issue = issues.get(number);
+    otherText.push(...readText(issue, owner).otherText);
+    const blocked = issue.blockedBy.nodes.some((ref) => ref.state === "OPEN") ? "it has an open blocker" : null;
+    const states = [blockingLabel(issue), assignedElsewhere(issue, viewer), blocked].filter(Boolean);
+    if (states.length > 0) notes.push(`#${number} is a spec whose child tickets are planned, though ${states.join(", ")}.`);
+  }
+
   const candidates = list.map((issue) => {
     const { otherText: others, ...text } = readText(issue, owner);
     otherText.push(...others);
-    const assignees = issue.assignees.nodes.map((account) => account.login);
     const open = pullsFor(issue, pulls);
-    const reasons = [];
-    if (issue.state !== "OPEN") reasons.push("it is closed");
-    if (open.length > 0) reasons.push(`it already has an open pull request: ${open.map((n) => `#${n}`).join(", ")}`);
-    if (assignees.length > 0 && !assignees.some((login) => same(login, viewer))) reasons.push(`it is assigned to ${assignees.join(", ")}`);
-    const unready = notReady(issue, text, owner);
-    if (unready && issue.state === "OPEN") reasons.push(unready);
-    const bug = issue.labels.nodes.some((label) => label.name === "bug");
-    return { number: issue.number, url: issue.url, route: bug ? "diagnosing-bugs" : "implement", ...text, blockers: issue.blockedBy.nodes, reasons };
+    const inText = [text.body, text.brief].map((part) => blockersInText(part, repo));
+    const reasons = [
+      issue.state !== "OPEN" && "it is closed",
+      open.length > 0 && `it already has an open pull request: ${open.map((n) => `#${n}`).join(", ")}`,
+      assignedElsewhere(issue, viewer),
+      issue.state === "OPEN" && notReady(issue, text, owner),
+      inText.some((part) => part.elsewhere) && "its text names a blocker in another repository, which is not checked: link it on GitHub instead, or remove it",
+    ].filter(Boolean);
+    const route = isBug(issue) ? "diagnosing-bugs" : "implement";
+    return { number: issue.number, url: issue.url, route, ...text, inText: inText.flatMap((part) => part.numbers), reasons };
   });
-
-  // `/to-tickets` writes blockers under a heading where it cannot link them.
-  const inText = new Map(
-    candidates.map((ticket) => {
-      const section = sectionsOf(ticket.body).get("blocked by") ?? "";
-      return [ticket.number, [...section.matchAll(/(?<![\w/&])#(\d+)\b/g)].map((match) => Number(match[1]))];
-    }),
-  );
-  const unread = [...new Set([...inText.values()].flat())].filter((number) => !issues.has(number));
+  const unread = [...new Set(candidates.flatMap((ticket) => ticket.inText))].filter((number) => !issues.has(number));
   for (const [number, issue] of readIssues(github, unread)) issues.set(number, issue);
+
+  // The open blockers of each ticket: linked, or in its text. A spec on the list stands for its open
+  // children here too.
+  const opened = (ref, seen = new Set()) => {
+    const children = same(ref.repository.nameWithOwner, repo) ? specs.get(ref.number) : undefined;
+    if (!children || seen.has(ref.number)) return [ref];
+    seen.add(ref.number);
+    return children.flatMap((child) => opened(child, seen));
+  };
   for (const ticket of candidates) {
-    for (const number of inText.get(ticket.number)) {
-      const issue = issues.get(number);
-      if (issue?.state) ticket.blockers = [...ticket.blockers, { number, state: issue.state, repository: { nameWithOwner: repo } }];
-    }
+    const written = ticket.inText
+      .filter((number) => [issues.get(number)?.state, issues.get(number)?.pullState].includes("OPEN"))
+      .map((number) => ({ number, state: "OPEN", repository: { nameWithOwner: repo } }));
+    const linked = issues.get(ticket.number).blockedBy.nodes.filter((ref) => ref.state === "OPEN");
+    ticket.blockers = [...linked, ...written].flatMap((ref) => opened(ref));
   }
 
   // Leaving a ticket out leaves out what waits on it, so go round until nothing changes.
+  const known = new Set([...candidates, ...leftOut].map((entry) => entry.number));
   let kept = candidates;
   for (;;) {
     const numbers = new Set(kept.map((ticket) => ticket.number));
     for (const ticket of kept) {
       if (ticket.reasons.length > 0) continue;
-      for (const blocker of ticket.blockers.filter((ref) => ref.state === "OPEN")) {
+      for (const blocker of ticket.blockers) {
         if (!same(blocker.repository.nameWithOwner, repo)) ticket.reasons.push("it is blocked by an open issue in another repository");
         else if (!numbers.has(blocker.number)) {
-          const listed = candidates.some((other) => other.number === blocker.number);
-          ticket.reasons.push(`it is blocked by #${blocker.number}, which is ${listed ? "left out too" : "open and not on the list"}`);
+          ticket.reasons.push(`it is blocked by #${blocker.number}, which is ${known.has(blocker.number) ? "left out too" : "open and not on the list"}`);
         }
       }
     }
@@ -497,38 +552,43 @@ function readTickets(github, { repo, owner, viewer }, named) {
   for (const { number, url, title, reasons } of candidates) {
     if (reasons.length > 0) leftOut.push({ number, title, url, reasons: [...new Set(reasons)] });
   }
-  const tickets = kept.map(({ reasons: _, blockers, ...ticket }) => ({
+  const tickets = kept.map(({ reasons: _reasons, inText: _inText, blockers, ...ticket }) => ({
     ...ticket,
-    blockedBy: [...new Set(blockers.filter((ref) => ref.state === "OPEN").map((ref) => ref.number))],
+    blockedBy: [...new Set(blockers.map((ref) => ref.number))],
   }));
-  return { tickets, leftOut, otherText };
+  return { tickets, leftOut, otherText, notes };
 }
 
 // The tickets with every blocker before what waits on it, otherwise in the order given, and each
-// cycle that makes that impossible.
+// group that waits on itself, as its members with the blockers inside the group.
 function orderTickets(tickets) {
   const ordered = [];
+  const waiting = new Map(tickets.map((ticket) => [ticket.number, ticket]));
+  const pending = (number) => waiting.get(number).blockedBy.filter((blocker) => waiting.has(blocker));
+  for (;;) {
+    const next = [...waiting.values()].find((ticket) => pending(ticket.number).length === 0);
+    if (!next) break;
+    ordered.push(next);
+    waiting.delete(next.number);
+  }
+  const reach = new Map();
+  for (const number of waiting.keys()) {
+    const seen = new Set();
+    const queue = pending(number);
+    for (const blocker of queue) {
+      if (seen.has(blocker)) continue;
+      seen.add(blocker);
+      queue.push(...pending(blocker));
+    }
+    reach.set(number, seen);
+  }
   const cycles = [];
-  let waiting = tickets;
-  while (waiting.length > 0) {
-    const pending = new Set(waiting.map((ticket) => ticket.number));
-    const next = waiting.find((ticket) => !ticket.blockedBy.some((number) => pending.has(number)));
-    if (next) {
-      ordered.push(next);
-      waiting = waiting.filter((ticket) => ticket !== next);
-      continue;
-    }
-    // Every ticket left waits on another, so following blockers must come back round.
-    const trail = [];
-    let at = waiting[0];
-    while (!trail.includes(at.number)) {
-      trail.push(at.number);
-      const blocker = at.blockedBy.find((number) => pending.has(number));
-      at = waiting.find((ticket) => ticket.number === blocker);
-    }
-    const cycle = trail.slice(trail.indexOf(at.number));
-    cycles.push(cycle);
-    waiting = waiting.filter((ticket) => !cycle.includes(ticket.number));
+  const grouped = new Set();
+  for (const number of waiting.keys()) {
+    if (grouped.has(number) || !reach.get(number).has(number)) continue;
+    const members = [...waiting.keys()].filter((other) => reach.get(number).has(other) && reach.get(other).has(number));
+    for (const member of members) grouped.add(member);
+    cycles.push(members.map((member) => ({ number: member, blockedBy: pending(member).filter((blocker) => members.includes(blocker)) })));
   }
   return { ordered, cycles };
 }
@@ -536,42 +596,45 @@ function orderTickets(tickets) {
 // ---------------------------------------------------------------------------------------------
 // What stops a run
 
-const FAILED = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"]);
-
+// How a check ended. A conclusion this script does not know counts as a failure.
 function readCheck(node) {
   if (node.typename === "StatusContext") {
-    return { name: node.context, failed: FAILED.has(node.state), pending: ["PENDING", "EXPECTED"].includes(node.state) };
+    const state = node.state === "SUCCESS" ? "passed" : ["PENDING", "EXPECTED"].includes(node.state) ? "pending" : "failed";
+    return { name: node.context, state };
   }
-  const done = node.status === "COMPLETED";
-  return { name: node.name, failed: done && FAILED.has(node.conclusion), pending: !done, cancelled: node.conclusion === "CANCELLED" };
+  if (node.status !== "COMPLETED") return { name: node.name, state: "pending" };
+  const state = { SUCCESS: "passed", SKIPPED: "skipped", NEUTRAL: "skipped" }[node.conclusion] ?? "failed";
+  return { name: node.name, state, cancelled: node.conclusion === "CANCELLED" };
 }
 
 // Whether `main` is green. A release's stamp commit runs few of the checks or none, so it is judged
-// together with the merge under it, the newer result of a check counting.
+// together with the merge under it, the newer result of a check counting. A skipped check has no
+// result, so it neither passes for one nor hides an older one.
 function mainRefusal(branch, history) {
   const checks = new Map();
+  const worst = ["passed", "pending", "failed"];
   let reported = false;
   let overflow = false;
   for (const commit of history) {
     const contexts = commit.statusCheckRollup?.contexts;
-    const read = (contexts?.nodes ?? []).map(readCheck);
-    const passed = new Set(read.filter((check) => !check.failed && !check.pending).map((check) => check.name));
+    const read = (contexts?.nodes ?? []).map(readCheck).filter((check) => check.state !== "skipped");
+    const passed = new Set(read.filter((check) => check.state === "passed").map((check) => check.name));
     const newer = new Set(checks.keys());
-    for (const check of read) {
-      if (newer.has(check.name) || (check.cancelled && passed.has(check.name))) continue;
-      if (check.failed || !checks.get(check.name)?.failed) checks.set(check.name, check);
+    for (const { name, state, cancelled } of read) {
+      if (newer.has(name) || (cancelled && passed.has(name))) continue;
+      if (worst.indexOf(state) > worst.indexOf(checks.get(name))) checks.set(name, state);
     }
     if (contexts && contexts.totalCount > contexts.nodes.length && commit.statusCheckRollup.state !== "SUCCESS") overflow = true;
-    if (commit.messageHeadline.startsWith("chore(release):") || /\[(?:skip ci|ci skip)\]/i.test(commit.messageHeadline)) continue;
+    if (commit.messageHeadline.startsWith("chore(release):")) continue;
     reported = read.length > 0;
     break;
   }
-  const named = (state) => [...checks.values()].filter((check) => check[state]).map((check) => check.name).join(", ");
+  const named = (state) => [...checks].filter(([, value]) => value === state).map(([name]) => name).join(", ");
   const clear = "Fix it, or find out why, before starting: every ticket would be built on it.";
   if (named("failed")) return { id: "main", reason: `${branch} is red: ${named("failed")}`, clear };
   if (overflow) return { id: "main", reason: `${branch} is red, or still running: it has more checks than could be read, and not all have passed`, clear };
   if (named("pending")) return { id: "main", reason: `${branch} is still running: ${named("pending")}`, clear: "Wait for its checks to finish, then plan again." };
-  if (!reported) return { id: "main", reason: `no check has reported on ${branch}'s newest merge, so it is not known to be green`, clear: "Wait for its checks, or add some: a run has nothing else to tell it that a merge broke something." };
+  if (!reported) return { id: "main", reason: `no check has reported on ${branch}'s newest merge, so it is not known to be green`, clear: "Wait for its checks, or run them on it by hand: a run has nothing else to tell it that a merge broke something." };
   return null;
 }
 
@@ -592,7 +655,7 @@ function companionState(cwd, workspace) {
   if (!folder?.endsWith("/")) {
     return refuse("`Private companion` in docs/agents/workspace.md does not start with the companion's folder", "Write the folder first, ending in `/`, such as `private/`.");
   }
-  const dir = path.join(git(cwd, "rev-parse", "--show-toplevel").trim(), folder);
+  const dir = path.join(topFolder(cwd), folder);
   if (!existsSync(path.join(dir, ".git"))) return { note: `The companion at ${folder} is not checked out here, so the run cannot commit to it.` };
   if (tryGit(dir, "status", "--porcelain") !== "") return refuse(`the companion at ${folder} has uncommitted changes`, "Commit or discard them there, then plan again.");
   const branch = tryGit(dir, "symbolic-ref", "--short", "HEAD");
@@ -635,22 +698,36 @@ function modeRefusal({ harness, "permission-mode": mode = "unknown" }, codexHome
   return { id: "permission-mode", reason: `permission mode \`${mode}\` could stop to ask, with nobody there to answer`, clear };
 }
 
-// The scripts a harness's hooks run before a tool call, by their path in the repository, or a hook's
-// whole command when it names none.
+// The names both harnesses give the calls that matter here. Codex calls every shell `Bash`, and takes
+// `Edit` and `Write` for its `apply_patch`.
+const CALLS = { "shell commands": ["Bash", "PowerShell"], "file edits": ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"] };
+
+function callsMatching(matcher) {
+  if (!matcher || matcher === "*") return Object.keys(CALLS);
+  const regex = new RegExp(matcher);
+  const kinds = Object.keys(CALLS).filter((kind) => CALLS[kind].some((tool) => regex.test(tool)));
+  return kinds.length > 0 ? kinds : [`calls matching ${matcher}`];
+}
+
+// What a harness's hooks run before a tool call: each script by its path in the repository, or a
+// hook's whole command when it names none, with the calls it runs before.
 function toolHooks(file) {
   const text = readLocal(file);
   if (text === null) return [];
   const entries = JSON.parse(text).hooks?.PreToolUse ?? [];
-  return entries.flatMap((entry) => entry.hooks ?? []).map((hook) => {
-    const command = [hook.command, ...(hook.args ?? [])].join(" ").replace(/\$\{?CLAUDE_PROJECT_DIR\}?[\\/]/g, "");
-    const script = command.split(/[\s"']+/).find((word) => /\.(?:[cm]?[jt]s|sh|ps1|py|rb)$/.test(word));
-    return (script ?? command).replaceAll("\\", "/").replace(/^\.\//, "");
-  });
+  return entries.flatMap(({ matcher, hooks = [] }) =>
+    hooks.flatMap((hook) => {
+      const command = [hook.command, ...(hook.args ?? [])].join(" ").replace(/\$\{?CLAUDE_PROJECT_DIR\}?[\\/]/g, "");
+      const script = command.split(/[\s"']+/).find((word) => /\.(?:[cm]?[jt]s|sh|ps1|py|rb)$/.test(word));
+      const name = (script ?? command).replaceAll("\\", "/").replace(/^\.\//, "");
+      return callsMatching(matcher).map((calls) => `${name} (${calls})`);
+    }),
+  );
 }
 
 function hooksRefusal(cwd) {
-  const root = git(cwd, "rev-parse", "--show-toplevel").trim();
-  const clear = "Register each in `.codex/hooks.json` under `PreToolUse` too and trust it (`/hooks`), or run this batch in Claude Code.";
+  const root = topFolder(cwd);
+  const clear = "Register each in `.codex/hooks.json` under `PreToolUse` too, for the same calls, and trust it (`/hooks`), or run this batch in Claude Code.";
   try {
     const inCodex = new Set(toolHooks(path.join(root, ".codex", "hooks.json")));
     const onlyClaude = toolHooks(path.join(root, ".claude", "settings.json")).filter((hook) => !inCodex.has(hook));
@@ -662,31 +739,40 @@ function hooksRefusal(cwd) {
 }
 
 const APPROVES = /\b(?:approv\w*|authori[sz]\w*)\b/i;
-const NAMED = /\b(?:asked|requests?|requested|explicit\w*|(?:user|owner|maintainer)'s word)\b|\b(?:PRs?|pull requests?) (?:[\w']+ ){0,3}nam(?:es|ed)\b/i;
+const PERSON = /\b(?:users?|owners?|maintainers?|asked|(?<!pull )requests?|requested|approv\w*|authori[sz]\w*|permission|explicit\w*|told)\b/i;
+const NAMED = /\b(?:asked|(?<!pull )requests?|requested|explicit\w*)\b|\b(?:PRs?|pull requests?) (?:[\w']+ ){0,3}nam(?:es|ed)\b/i;
+const NEGATED = /\b(?:never|not|no|cannot)\b|n['’]t\b/i;
+const GRANT = "A delivery run's grant covers the pull requests it opens.";
 
-// A paragraph or bullet that lets a merge happen only when the user names it, as the consumers'
-// guides put it. Prose cannot be read for certain: `land` reads the guide in full too, every run.
+// Whether a paragraph or bullet lets a merge happen only when the user names it, as the consumers'
+// guides put it. One that says a delivery run may merge does not, and one that says it may not does.
+// Prose cannot be read for certain: `land` reads the guide in full too, every run.
 function limitsMerges(block) {
-  if (/\bdelivery runs?\b/i.test(block)) return false;
-  return block.split(/(?<=[.!?])[*_"'”)]*\s+/).some((sentence) => {
-    if (!NAMED.test(sentence)) return false;
+  const sentences = block.split(/(?<=[.!?])[*_"'”)]*\s+/);
+  const aboutRuns = sentences.filter((sentence) => /\bdelivery runs?\b/i.test(sentence));
+  if (aboutRuns.some((sentence) => NEGATED.test(sentence))) return true;
+  if (aboutRuns.some((sentence) => /\b(?:covers?|may|can)\b/i.test(sentence))) return false;
+  return sentences.some((sentence) => {
     const merges = /\b(?:merg|land)\w*/i.test(sentence);
-    if ((merges || APPROVES.test(sentence)) && /\bonly\b/i.test(sentence)) return true;
-    if (APPROVES.test(sentence) && /\bcovers?\b/i.test(sentence)) return true;
-    return merges && /\b(?:never|not|don't)\b/i.test(sentence) && /\b(?:without|unless|until)\b/i.test(sentence);
+    const approves = APPROVES.test(sentence);
+    if (/\bonly\b/i.test(sentence) && ((merges && PERSON.test(sentence)) || ((merges || approves) && NAMED.test(sentence)))) return true;
+    if (approves && /\bcovers?\b/i.test(sentence) && NAMED.test(sentence)) return true;
+    if (approves && merges && /\b(?:needs?|requires?)\b/i.test(sentence)) return true;
+    return merges && NEGATED.test(sentence) && /\b(?:without|unless|until)\b/i.test(sentence) && PERSON.test(sentence);
   });
 }
 
-function guideRefusal(file, text) {
-  if (text === null) return { id: "merging-guide", reason: `the merging guide ${file} is not on main`, clear: "Correct `## Guide` in docs/agents/merging.md." };
+function guideRefusal({ file, text }) {
+  const refuse = (reason, clear) => ({ id: "merging-guide", reason, clear });
+  if (file === null) return refuse("`## Guide` in docs/agents/merging.md does not start with the guide's path", "Write the path first, from the repository root.");
+  if (text === null) return refuse(`the merging guide ${file} is not on main, or is too long to read whole`, "Correct `## Guide` in docs/agents/merging.md.");
   const blocks = text.replaceAll("\r\n", "\n").split(/\n[ \t]*\n|\n(?=[ \t]*(?:[-*]|\d+\.)[ \t])/);
   const limit = blocks.map((block) => block.trim().replace(/\s+/g, " ")).find(limitsMerges);
   if (!limit) return null;
-  return {
-    id: "merging-guide",
-    reason: `${file} allows only merges the user names: "${limit.slice(0, 200)}"`,
-    clear: "To opt the repository in, say in that same paragraph or bullet that a delivery run's grant covers the pull requests it opens, and merge that change.",
-  };
+  return refuse(
+    `${file} allows only merges the user names, or keeps delivery runs out: "${limit.slice(0, 200)}"`,
+    `To opt the repository in, add this to that same paragraph or bullet, and merge the change: "${GRANT}"`,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -694,9 +780,21 @@ function guideRefusal(file, text) {
 
 const MAJOR = /(?<!\b(?:no|not a|without a|without|non-?|any)[ -])\b(?:breaking changes?|major (?:version|bump|release))\b/i;
 
-// A setting a skill of the run would stop to ask for: one with no default and no heading on `main`.
+// Whether a setting's definition gives a repository on this release scheme a value. A default can
+// leave some without one (`Otherwise there is none`), and those are completed like any other setting.
+function hasDefault(definition, scheme) {
+  const text = /^- \*\*Default:\*\*[^]*?(?=^- \*\*|(?![^]))/m.exec(definition)?.[0];
+  if (text === undefined) return false;
+  if (new RegExp(`^\\s*- \`${scheme}\` — there is none\\b`, "m").test(text)) return false;
+  return !/\bOtherwise there is none\b/.test(text) || text.includes(`\`Scheme: ${scheme}\``);
+}
+
+const schemeOf = (settings) => /[\w-]+/.exec(sectionsOf(settings.get("releases.md")).get("scheme") ?? "")?.[0] ?? "";
+
+// The settings a skill of the run would stop to ask for: no value on `main`, and no default.
 function missingSettings(root, settings) {
   const missing = new Map();
+  const scheme = schemeOf(settings);
   for (const skill of RUN_SKILLS) {
     const dir = path.join(root, ".agents", "skills", skill, "settings");
     if (!existsSync(dir)) continue;
@@ -707,8 +805,8 @@ function missingSettings(root, settings) {
         const name = match[1].trim();
         const readers = match[2].split(",").map((reader) => reader.trim());
         const definition = sectionsOf(text).get(name.toLowerCase());
-        if (!readers.includes(skill) || definition.includes("- **Default:**") || present.has(name.toLowerCase())) continue;
-        missing.set(`${path.basename(file, ".md")}/${name}`, `docs/agents/${file}`);
+        if (!readers.includes(skill) || hasDefault(definition, scheme) || present.has(name.toLowerCase())) continue;
+        missing.set(`setting:${path.basename(file, ".md")}/${name}`, `docs/agents/${file} has no \`## ${name}\``);
       }
     }
   }
@@ -721,16 +819,19 @@ function askQuestions(tickets, held, { root, settings }) {
     const likely = tickets.filter((ticket) => ticket.likelyHeld.some((hold) => hold.pattern === pattern && hold.liftable));
     if (likely.length === 0) continue;
     const numbers = likely.map((ticket) => ticket.number);
+    const list = (tickets) => tickets.map((ticket) => `#${ticket.number}`).join(", ");
+    const anyway = likely.filter((ticket) => ticket.likelyHeld.some((hold) => !hold.liftable));
+    const except = anyway.length > 0 ? ` ${list(anyway)} would still wait for you: it may also change a path that is always held.` : "";
     questions.push({
       id: `lift:${pattern}`,
       kind: "lift",
       tickets: numbers,
-      question: `${numbers.map((n) => `#${n}`).join(", ")} may change \`${pattern}\`, which is held (${reason}). Lift that for this run, so such a pull request lands? Otherwise it waits for you.`,
+      question: `${list(likely)} may change \`${pattern}\`, which is held (${reason}). Lift that for this run, so such a pull request lands? Otherwise it waits for you.${except}`,
     });
   }
-  const scheme = sectionsOf(settings.get("releases.md")).get("scheme");
+  const unversioned = schemeOf(settings) === "none";
   for (const ticket of tickets) {
-    if (isNone(scheme) || !MAJOR.test(ownText(ticket))) continue;
+    if (unversioned || !MAJOR.test(ownText(ticket))) continue;
     questions.push({
       id: `major:${ticket.number}`,
       kind: "major",
@@ -738,8 +839,8 @@ function askQuestions(tickets, held, { root, settings }) {
       question: `#${ticket.number} may need a major version bump. Approve one for it? Otherwise it is parked if it does.`,
     });
   }
-  for (const [name, file] of missingSettings(root, settings)) {
-    questions.push({ id: `setting:${name}`, kind: "setting", tickets: [], question: `${file} has no \`## ${name.split("/")[1]}\`, which a skill of the run needs. What is its value?` });
+  for (const [id, gap] of missingSettings(root, settings)) {
+    questions.push({ id, kind: "setting", tickets: [], question: `${gap}, which a skill of the run needs. What is its value?` });
   }
   return questions;
 }
@@ -755,7 +856,9 @@ function readMain(github) {
   if (!target) throw new DeliverError("GitHub shows no such repository, or it has no commits");
   const settings = new Map();
   for (const { name, object } of target.settings?.object?.entries ?? []) {
-    if (typeof object?.text === "string" && !object.isTruncated) settings.set(name, object.text);
+    if (typeof object?.text !== "string") continue;
+    if (object.isTruncated) throw new DeliverError(`docs/agents/${name} is too long to read whole`);
+    settings.set(name, object.text);
   }
   return {
     viewer: data.viewer.login,
@@ -769,9 +872,13 @@ function readMain(github) {
 }
 
 function readGuide(github, main) {
-  const own = main.settings.get("merging.md") ?? null;
-  const moved = /^`([^`]+)`/.exec(sectionsOf(own).get("guide") ?? "")?.[1];
-  if (!moved || moved === "docs/agents/merging.md") return { file: "docs/agents/merging.md", text: own ?? "" };
+  const own = { file: "docs/agents/merging.md", text: main.settings.get("merging.md") ?? "" };
+  const value = sectionsOf(own.text).get("guide");
+  if (value === undefined) return own;
+  const written = /^(?:`([^`]+)`|\[[^\]]*\]\(([^)\s]+)\)|([\w./-]+\.\w+))/.exec(value);
+  const moved = (written?.[1] ?? written?.[2] ?? written?.[3] ?? null)?.replace(/^\.\//, "") ?? null;
+  if (moved === own.file) return own;
+  if (moved === null) return { file: null, text: null };
   const blob = github(FILE_QUERY, { expression: `${main.sha}:${moved}` }).repository.object;
   return { file: moved, text: blob?.isTruncated ? null : (blob?.text ?? null) };
 }
@@ -793,11 +900,11 @@ function checkOptions(cwd, positionals, options) {
   return { numbers: [...new Set(numbers)], owner, name };
 }
 
-function preflight(record, positionals, options, { cwd, graphql, codexHome }) {
+function plan(record, { positionals, values: options }, { cwd, graphql, codexHome }) {
   const { numbers, owner, name } = checkOptions(cwd, positionals, options);
   const github = (query, variables = {}) => graphql(query, { owner, name, ...variables });
   const main = readMain(github);
-  const { tickets: unordered, leftOut, otherText } = readTickets(github, main, numbers);
+  const { tickets: unordered, leftOut, otherText, notes } = readTickets(github, main, numbers);
   const { ordered, cycles } = orderTickets(unordered);
   const { held = null, problems } = readHeldPaths(main.settings.get(path.basename(DELIVERY_SETTINGS)));
   const guide = readGuide(github, main);
@@ -817,10 +924,10 @@ function preflight(record, positionals, options, { cwd, graphql, codexHome }) {
       reason: `${DELIVERY_SETTINGS} on ${main.branch}: ${problems.join("; ")}`,
       clear: `Write both lists with the user, \`none\` included, and merge that change: ${Object.values(HELD_LISTS).map((heading) => `\`## ${heading}\``).join(" and ")}.`,
     },
-    guideRefusal(guide.file, guide.text),
+    guideRefusal(guide),
     ...cycles.map((cycle) => ({
       id: "cycle",
-      reason: `these tickets wait on each other: ${[...cycle, cycle[0]].map((n) => `#${n}`).join(" waits on ")}`,
+      reason: `these tickets wait on each other: ${cycle.map(({ number, blockedBy }) => `#${number} on ${blockedBy.map((n) => `#${n}`).join(", ")}`).join("; ")}`,
       clear: "Remove the blocker that is wrong, or leave those tickets out.",
     })),
     unordered.length === 0 && { id: "tickets", reason: "no ticket is left to deliver", clear: "Clear what `leftOut` names, or name other tickets." },
@@ -830,20 +937,19 @@ function preflight(record, positionals, options, { cwd, graphql, codexHome }) {
     ...ticket,
     likelyHeld: held ? forecastHolds(ownText(ticket), held) : [],
   }));
-  const root = git(cwd, "rev-parse", "--show-toplevel").trim();
   return {
     ready: refusals.length === 0,
     repository: main.repo,
     main: main.sha,
     refusals,
-    questions: askQuestions(tickets, held, { root, settings: main.settings }),
+    questions: askQuestions(tickets, held, { root: topFolder(cwd), settings: main.settings }),
     order: cycles.length > 0 ? null : tickets.map((ticket) => ticket.number),
     tickets,
     leftOut,
     held,
     forecast: "`likelyHeld` is a forecast from each ticket's text. Whether a pull request is held is decided by the files it changes.",
     mergingGuide: guide.file,
-    notes: [companion.note].filter(Boolean),
+    notes: [...notes, companion.note].filter(Boolean),
     otherText,
   };
 }
@@ -873,14 +979,11 @@ function checkAnswers({ questions, held }, answers) {
   }
 }
 
-function plan(record, { positionals, values }, context) {
-  return preflight(record, positionals, values, context);
-}
-
-function start(record, { positionals, values }, context) {
+function start(record, args, context) {
+  const { values } = args;
   const active = readRun(record);
   if (active.active) throw new DeliverError(alreadyActive(active));
-  const planned = preflight(record, positionals, values, context);
+  const planned = plan(record, args, context);
   if (!planned.ready) {
     throw new DeliverError(`The run cannot start. ${planned.refusals.map(({ reason, clear }) => `${reason}. ${clear}`).join(" ")}`);
   }

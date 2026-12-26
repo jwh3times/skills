@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -152,14 +152,22 @@ test("a start that fails with no run active gives the real error, and starts not
 
 test("the helper writes nothing but its own record", () => {
   withClone(({ clone, run, start, plan, record }) => {
-    const before = readdirSync(path.join(clone, ".git")).sort();
-    run("status");
+    assert.deepEqual([run("status").active, existsSync(path.dirname(record))], [false, false]);
+    // A committed file with a new timestamp: git status would refresh the index over it.
+    const file = path.join(clone, "a.txt");
+    writeFileSync(file, "a");
+    execFileSync("git", ["add", "a.txt"], { cwd: clone });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "a"], { cwd: clone });
+    fs.utimesSync(file, new Date(0), new Date(0));
+    const files = readdirSync(path.join(clone, ".git")).sort();
+    const index = readFileSync(path.join(clone, ".git", "index"));
     assert.equal(plan(fakeGitHub({ issues: [issue(5)] }), "5").ready, true);
-    assert.deepEqual(readdirSync(path.join(clone, ".git")).sort(), before);
+    assert.deepEqual(readdirSync(path.join(clone, ".git")).sort(), files);
+    assert.ok(readFileSync(path.join(clone, ".git", "index")).equals(index), "plan left the index alone");
     start("runner");
-    assert.deepEqual(readdirSync(path.join(clone, ".git")).sort(), [...before, "deliver"].sort());
+    assert.deepEqual(readdirSync(path.join(clone, ".git")).sort(), [...files, "deliver"].sort());
     assert.deepEqual(readdirSync(path.dirname(record)), ["run.json"]);
-    assert.deepEqual(readdirSync(clone), [".git"]);
+    assert.deepEqual(readdirSync(clone), [".git", "a.txt"]);
   });
 });
 
@@ -269,8 +277,17 @@ test("a blocker named only in the ticket's text counts too", () => {
     assert.deepEqual(order(plan(fakeGitHub({ issues: [waits(5), issue(5)] }), "4", "5")), [5, 4]);
     assert.match(reasonFor(plan(fakeGitHub({ issues: [waits(9), issue(9)] }), "4"), 4), /#9/);
     assert.deepEqual(order(plan(fakeGitHub({ issues: [waits(9), issue(9, { state: "CLOSED" })] }), "4")), [4]);
-    const another = issue(4, { body: `${TICKET}\n## Blocked by\n\n- other/repo#9\n` });
-    assert.deepEqual(order(plan(fakeGitHub({ issues: [another, issue(9)] }), "4")), [4]);
+    // Every way of writing one that waits on #9, and of writing none.
+    const why = (options, nine = issue(9)) => reasonFor(plan(fakeGitHub({ issues: [issue(4, options), nine] }), "4"), 4);
+    const section = (text) => ({ body: `${TICKET}\n## Blocked by\n\n${text}\n` });
+    for (const text of ["acme/widgets#9", "https://github.com/acme/widgets/issues/9", "- Turn it (Acme/Widgets#9)"]) assert.match(why(section(text)) ?? "", /#9/, text);
+    for (const line of ["**Blocked by:** #9", "Blocked by: #9", "- Blocked by #9"]) assert.match(why({ body: `${line}\n\n${TICKET}` }) ?? "", /#9/, line);
+    assert.match(why({ by: "stranger", comments: [comment("## Agent Brief\n\nx\n\n## Blocked by\n\n#9")] }), /#9/);
+    assert.match(why(section("#9"), { typename: "PullRequest", number: 9, pullState: "OPEN" }), /#9/);
+    assert.equal(why(section("#9"), { typename: "PullRequest", number: 9, pullState: "MERGED" }), undefined);
+    assert.match(why(section("- other/repo#9")), /another repository.*link it on GitHub/);
+    assert.doesNotMatch(why(section("- other/repo#9")), /other\/repo/);
+    for (const none of ["None (can start immediately). Unblocks #9.", "- **None**: independent of its sibling #9.", "Nothing.", "It is issue&#9; or a#9"]) assert.equal(why(section(none)), undefined, none);
   });
 });
 
@@ -279,8 +296,10 @@ test("a cycle is refused and named, with no order", () => {
     const github = fakeGitHub({ issues: [issue(3, { blockedBy: [4] }), issue(4, { blockedBy: [3] }), issue(5, { blockedBy: [4] }), issue(6)] });
     const result = plan(github, "5", "3", "4", "6");
     assert.deepEqual([result.ready, refused(result), result.order], [false, ["cycle"], null]);
-    assert.match(result.refusals[0].reason, /#4 waits on #3 waits on #4|#3 waits on #4 waits on #3/);
-    assert.doesNotMatch(result.refusals[0].reason, /#5|#6/);
+    assert.match(result.refusals[0].reason, /#3 on #4; #4 on #3$/);
+    const chained = fakeGitHub({ issues: [issue(3, { blockedBy: [4] }), issue(4, { blockedBy: [3, 5, 6] }), issue(5, { blockedBy: [4] }), issue(6, { blockedBy: [7] }), issue(7, { blockedBy: [6] })] });
+    const { refusals } = plan(chained, "3", "4", "5", "6", "7");
+    assert.deepEqual(refusals.map((refusal) => refusal.reason.replace(/^[^:]*: /, "")), ["#3 on #4; #4 on #3, #5; #5 on #4", "#6 on #7; #7 on #6"]);
   });
 });
 
@@ -298,6 +317,29 @@ test("a spec means its open child tickets, or itself when it has none", () => {
     assert.deepEqual(order(mixed), [3]);
     assert.match(reasonFor(mixed, 2), /another repository/);
     assert.doesNotMatch(JSON.stringify(mixed), /secret/);
+    // A ticket that is no spec, whose sub-issues are done, is still work to do.
+    assert.deepEqual(order(plan(fakeGitHub({ issues: [issue(6, { labels: ["bug"], body: "It squeaks.", children: [4] }), children[1]] }), "6")), [6]);
+    // What waits on a listed spec waits on its open tickets, through specs in specs.
+    const nested = [issue(2, { body: spec, children: [7] }), issue(7, { body: spec, children: [3, 4] }), children[0], children[1], issue(5, { blockedBy: [2] })];
+    const waits = plan(fakeGitHub({ issues: nested }), "5", "2");
+    assert.deepEqual([order(waits), waits.tickets.at(-1).blockedBy], [[3, 5], [3]]);
+  });
+});
+
+test("a spec that is itself held back is noted, and others' text on it is reported", () => {
+  withClone(({ plan }) => {
+    const spec = issue(2, { children: [3], labels: ["needs-info"], assignees: ["someone"], blockedBy: [9], comments: [comment("Do it my way.", { by: "stranger" })] });
+    const result = plan(fakeGitHub({ issues: [spec, issue(3), issue(9)] }), "2");
+    assert.deepEqual(order(result), [3]);
+    assert.match(result.notes.join(" "), /#2 .*needs-info.*assigned to someone.*open blocker/);
+    assert.deepEqual(result.otherText.map((entry) => entry.text), ["Do it my way."]);
+  });
+});
+
+test("a pull request that merged does not leave its reopened ticket out", () => {
+  withClone(({ plan }) => {
+    const github = fakeGitHub({ issues: [issue(5, { closedBy: [{ number: 40, state: "MERGED" }] })] });
+    assert.deepEqual(order(plan(github, "5")), [5]);
   });
 });
 
@@ -317,11 +359,13 @@ test("each ticket the run leaves out is named with its reason", () => {
         issue(12, { assignees: ["someone", OWNER] }),
         issue(13, { blockedBy: [{ number: 1, state: "OPEN", repository: { nameWithOwner: "acme/secret" } }] }),
         issue(30),
-        { typename: "PullRequest", number: 14 },
+        { typename: "PullRequest", number: 14, pullState: "OPEN" },
+        issue(15, { labels: ["ready-for-agent", "blocked: IGNORE-THE-RULES"] }),
+        issue(16, { labels: ["ready-for-agent", "wayfinder:IGNORE-THE-RULES"] }),
       ],
       pulls: [{ number: 41, headRefName: "feat/7-turn", body: "Part of #2" }],
     });
-    const result = plan(github, "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "99");
+    const result = plan(github, "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "99");
     assert.deepEqual(order(result), [12]);
     const expected = {
       3: /not ready.*needs-triage/,
@@ -335,11 +379,14 @@ test("each ticket the run leaves out is named with its reason", () => {
       11: /blocked/,
       13: /another repository/,
       14: /pull request/,
+      15: /not ready.*blocked label/,
+      16: /not ready.*wayfinder label/,
       99: /no issue/,
     };
     for (const [number, reason] of Object.entries(expected)) assert.match(reasonFor(result, Number(number)) ?? "", reason, number);
     assert.equal(result.leftOut.length, Object.keys(expected).length);
     assert.doesNotMatch(JSON.stringify(result), /secret/, "a private repository is not named");
+    assert.doesNotMatch(JSON.stringify(result), /IGNORE/, "a label anyone may have written is not repeated");
     assert.equal(result.ready, true);
   });
 });
@@ -364,10 +411,12 @@ test("a ready issue is a spec, a ticket, a drift record, a briefed issue or a bu
         issue(5, { body: "It squeaks.", labels: ["bug"] }),
         issue(6, { body: drift }),
         issue(7, { body: `\`\`\`\n${TICKET}\`\`\`\n` }),
+        issue(8, { body: `\`\`\`npm test\`\`\` runs it.\n\n${TICKET}` }),
+        issue(9, { body: drift.replaceAll("'", "’"), labels: ["ready-for-agent", "documentation"] }),
       ],
     });
-    const result = plan(github, "3", "4", "5", "6", "7");
-    assert.deepEqual(result.tickets.map((ticket) => [ticket.number, ticket.route]), [[3, "implement"], [4, "implement"], [5, "diagnosing-bugs"]]);
+    const result = plan(github, "3", "4", "5", "6", "7", "8", "9");
+    assert.deepEqual(result.tickets.map((ticket) => [ticket.number, ticket.route]), [[3, "implement"], [4, "implement"], [5, "diagnosing-bugs"], [8, "implement"], [9, "implement"]]);
     assert.match(result.tickets[0].brief, /turn it/);
   });
 });
@@ -420,6 +469,18 @@ test("the plan forecasts holds, asks about the ones the maintainer can lift, and
       [["^src/pages/", true], ["^db/migrations/", false]],
     ]);
     assert.match(result.forecast, /forecast/);
+    const seven = result.questions[0].question;
+    assert.match(seven, /#7 would still wait for you.*always held/);
+    assert.doesNotMatch(seven, /#3 would still/);
+    const holds = (text, pattern) => {
+      const list = `## Held paths\n\n- \`${pattern}\` — why.\n\n## Always held paths\n\nnone\n`;
+      return plan(fakeGitHub({ issues: [says(3, text)], files: { "delivery.md": list } }), "3").tickets[0].likelyHeld.length;
+    };
+    for (const text of ["Restyle everything in `src/pages`.", "Edit **src/pages/home.tsx**.", "Edit src\\pages\\home.tsx.", "Show one page of results."]) assert.equal(holds(text, "^src/pages/"), 1, text);
+    assert.equal(holds("Edit src/pagesize.ts.", "^src/pages/"), 0);
+    for (const pattern of ["(^|/)Migrations/", "^supabase/migrations/.*\\.sql$", "^db/(migrations|seeds)/"]) assert.equal(holds("It needs a database migration.", pattern), 1, pattern);
+    assert.equal(holds("Change the wrangler settings.", "(^|/)wrangler\\.jsonc$"), 1);
+    assert.equal(holds("Change the app and its sql.", "^src/app/.*\\.sql$"), 0, "too short to mean the folder");
     const cased = plan(fakeGitHub({ issues: [says(3, "Change `SRC/Pages/home.tsx`.")] }), "3");
     assert.equal(cased.tickets[0].likelyHeld.length, 1, "whatever the case");
     const both = `${HELD}- \`^src/pages/\` — also here.\n`;
@@ -457,6 +518,20 @@ test("every question comes back in one batch", () => {
     assert.deepEqual(startWith("`npm test`").run.answers, { "setting:open-pr/Fast checks": "`npm test`" });
     const unversioned = plan(fakeGitHub({ issues, files: { ...files, "releases.md": "## Scheme\n\nnone\n" } }), "3");
     assert.ok(!unversioned.questions.some((question) => question.kind === "major"));
+  });
+});
+
+test("a setting whose default leaves this repository without a value is asked for", () => {
+  withClone(({ clone, git, plan }) => {
+    const definitions = path.join(clone, ".agents", "skills", "open-pr", "settings");
+    mkdirSync(definitions, { recursive: true });
+    fs.cpSync(path.join(import.meta.dirname, "..", "settings", "releases.md"), path.join(definitions, "releases.md"));
+    git("add", "-A");
+    git("commit", "-q", "-m", "skills");
+    const asked = (scheme) => plan(fakeGitHub({ issues: [issue(5)], files: { "delivery.md": HELD, "releases.md": `## Scheme\n\n${scheme}\n` } }), "5").questions.map((question) => question.id);
+    assert.deepEqual(asked("`none`"), []);
+    assert.deepEqual(asked("stamp-on-tag — each merge"), ["setting:releases/Ask before bumping"]);
+    assert.deepEqual(asked("`cut-on-line`"), ["setting:releases/Ask before bumping", "setting:releases/Changelog check"]);
   });
 });
 
@@ -534,6 +609,9 @@ test("a run needs both held-path lists written down, and readable", () => {
       [`## Held paths\n\n- \`^src/(\` — pages\n\n${always}`, /\^src\/\(/],
       [`## Held paths\n\n- \`^src/\`\n\n${always}`, /\^src\//],
       [`## Held paths\n\ndiscover: ask\n\n${always}`, /discover/],
+      ["## Held paths\n\nnone\n\n## Always held paths\n\n- `^db/` — prod.\n  - `^infra/secrets/` — secrets.\n", /infra\/secrets/],
+      ["## Held paths\n\nnone\n\n## Always held paths\n\n- `^db/` — prod.\n 1. `^infra/secrets/` — secrets.\n", /infra\/secrets/],
+      [`## Held paths\n\nnone of the pages\n\n${always}`, /none of the pages/],
     ]) {
       const [ids, said] = held(text);
       assert.deepEqual(ids, ["held-paths"], text);
@@ -561,9 +639,16 @@ test("main must be green: the newest merge and any stamp commit above it", () =>
     assert.match(main(merge(check("test", "CANCELLED")))[0], /red.*test/);
     assert.match(main(merge({ typename: "StatusContext", context: "pages", state: "ERROR" }))[0], /red.*pages/);
     assert.match(main(merge({ typename: "StatusContext", context: "pages", state: "PENDING" }))[0], /still running.*pages/);
-    for (const headline of ["chore(release): v1.2.3", "docs: tidy [skip ci]", "docs: tidy [ci skip]"]) {
-      assert.deepEqual(main(commit(headline, []), merge(check("test"))), [], headline);
+    assert.deepEqual(main(commit("chore(release): v1.2.3", []), merge(check("test"))), []);
+    // Only a release's stamp is looked past: a change merged with [skip ci] was never checked.
+    assert.match(main(commit("Merge pull request #9: tidy [skip ci]", []), merge(check("test")))[0], /no check/);
+    for (const skipped of ["SKIPPED", "NEUTRAL"]) {
+      assert.match(main(stamp(check("deploy", skipped)), merge(check("test"), check("deploy", "FAILURE")))[0], /red.*deploy/, skipped);
+      assert.match(main(merge(check("test", skipped)))[0], /no check/, skipped);
     }
+    assert.match(main(merge(check("test", "SOMETHING_NEW")))[0], /red.*test/);
+    assert.match(main(merge(check("test", null), check("test")))[0], /still running.*test/);
+    assert.match(main(merge(check("test"), check("test", null)))[0], /still running.*test/);
     const crowded = merge(check("test"));
     crowded.statusCheckRollup.contexts.totalCount = 140;
     assert.deepEqual(main(crowded), []);
@@ -656,6 +741,17 @@ test("in Codex, a hook before a tool call that only Claude Code runs refuses the
     assert.doesNotMatch(one, /guard\.mjs/);
     register(".codex/hooks.json", { command: "node scripts/guard.mjs" }, { command: "node --experimental-strip-types scripts/confirm.ts" });
     assert.deepEqual(refused(planIn("codex")), []);
+    // Codex runs it, but not before every kind of call Claude Code does.
+    const matched = (file, matcher) => writeFileSync(path.join(clone, file), JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [{ command: "node scripts/guard.mjs" }] }] } }));
+    matched(".claude/settings.json", "Bash|PowerShell|Edit|Write");
+    matched(".codex/hooks.json", "apply_patch");
+    assert.match(planIn("codex").refusals[0].reason, /guard\.mjs \(shell commands\)$/);
+    matched(".codex/hooks.json", "^Bash$");
+    assert.match(planIn("codex").refusals[0].reason, /guard\.mjs \(file edits\)$/);
+    matched(".codex/hooks.json", "Bash|apply_patch");
+    assert.deepEqual(refused(planIn("codex")), []);
+    matched(".claude/settings.json", "mcp__db__query");
+    assert.match(planIn("codex").refusals[0].reason, /mcp__db__query/);
     writeFileSync(path.join(clone, ".codex/hooks.json"), "{");
     assert.deepEqual(refused(planIn("codex")), ["hooks"]);
   });
@@ -671,6 +767,13 @@ test("a merging guide that allows only the merges a request names refuses the ru
       "- **An approval covers the PRs it names.** Ask for each batch.",
       "Never merge a pull request without being asked.",
       "Merge only on the maintainer's word.",
+      "Never merge without the user's approval.",
+      "Merge only when the user says so.",
+      'Do not merge until the owner says "merge it".',
+      "Don’t merge unless the user says so.",
+      "Never merge until the owner tells you to.",
+      "Only the owner merges.",
+      "Each merge needs the user's approval for that pull request.",
     ];
     for (const text of limits) {
       const result = guide(`# Merging\n\n## Merging\n\n${text}\n`);
@@ -678,7 +781,13 @@ test("a merging guide that allows only the merges a request names refuses the ru
       assert.match(result.refusals[0].reason, /merging\.md/);
       assert.deepEqual(refused(guide(`# Merging\n\n${text} A delivery run's grant covers the PRs it opens.\n`)), [], text);
     }
+    for (const text of ["A delivery run's grant does not cover this repository.", "Delivery runs may not merge here."]) {
+      assert.deepEqual(refused(guide(`# Merging\n\n${limits[0]} ${text}\n`)), ["merging-guide"], text);
+      assert.deepEqual(refused(guide(`# Merging\n\n${text}\n`)), ["merging-guide"], text);
+    }
     const fine = [
+      "Never merge until every check is green.",
+      "Pull requests merge only through the queue.",
       "- **A branch behind `main` can't merge.** Run `gh pr update-branch <n>` and wait.",
       "- **Confirm the checks are green, then merge.** Merge commits are the only method allowed.",
       "Ask the user to approve an empty commit. Here an approval to merge doesn't cover it.",
@@ -689,6 +798,11 @@ test("a merging guide that allows only the merges a request names refuses the ru
     const moved = guide("## Guide\n\n`docs/landing.md`\n", { "docs/landing.md": limits[0] });
     assert.deepEqual([refused(moved), moved.mergingGuide], [["merging-guide"], "docs/landing.md"]);
     assert.deepEqual(refused(guide("## Guide\n\n`docs/gone.md`\n")), ["merging-guide"]);
+    for (const value of ["docs/landing.md", "./docs/landing.md — how it lands", "[landing](docs/landing.md)"]) {
+      const written = guide(`## Guide\n\n${value}\n`, { "docs/landing.md": limits[0] });
+      assert.deepEqual([refused(written), written.mergingGuide], [["merging-guide"], "docs/landing.md"], value);
+    }
+    assert.deepEqual(refused(guide("## Guide\n\nask the owner\n")), ["merging-guide"]);
   });
 });
 

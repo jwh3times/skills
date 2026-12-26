@@ -409,7 +409,8 @@ As built (2026-12-26, Decision 18, skills#265): `settings/delivery.md` holds `He
 unless the maintainer lifts them for a run) and `Always held paths` (migrations first), each `none`
 or regex bullets with a reason, as the guard's rules are written. Neither has a default, and a
 missing one refuses the run, so writing the file is how a repository opts in. No skill installs the
-definition until skills#269 adds `deliver`'s `SKILL.md`.
+definition until skills#269 adds `deliver`'s `SKILL.md`, which also adds `deliver` to the **Read by**
+lines of the settings its preflight reads: `Private companion`, `Guide` (`merging`) and `Scheme`.
 
 ### `docs/agents/handoffs.md` — repo part of handoff/lets-go/what-next
 
@@ -1165,8 +1166,8 @@ per-project install and the shared scripts are recorded under Architecture.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
       the owning session's id, the start time, the `main` commit planned from, the tickets in order,
       the ones left out, the maintainer's answers, and both held-path lists with what was lifted
-      (skills#265), so a change to the lists that lands during the run does not reach it. It holds no
-      ticket text, which is read again when the ticket starts. The guard finds and reads it from files, with
+      (skills#265), so a change to the lists that lands during the run does not reach it. Of a ticket's
+      text it holds only the title: the rest is read again when the ticket starts. The guard finds and reads it from files, with
       no git call, and only when it is about to ask. The two scripts install apart, so each names the
       path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
       a record it cannot read, in every session, and for a call that names no session. Ending another
@@ -1174,20 +1175,30 @@ per-project install and the shared scripts are recorded under Architecture.
       folder has no `SKILL.md` until skills#269, so nothing installs it.
     - **Preflight** (built 2026-12-26, skills#265) is `deliver.mjs plan`, which changes nothing, and
       `start`, which makes the same checks again and records the run. Settled while building it:
-      - **Every refusal comes back at once**, each with how to clear it, as does every question.
+      - **`plan` returns every refusal at once**, each with how to clear it, and every question it can
+        work out: none about lifting a path while the lists cannot be read. `start` fails instead.
       - **The settings come from the `main` commit whose checks are judged**, through GitHub, so an
         unmerged edit to the held paths counts for nothing.
-      - **`main` is judged on its newest merge and any stamp commit above it**, since a stamp's
-        `[skip ci]` leaves it few checks of its own or none. A merge no check has reported on refuses.
+      - **`main` is judged on its newest merge and any stamp commit above it** (`chore(release):`),
+        since a stamp's `[skip ci]` leaves it few checks of its own or none. A merge no check has
+        reported on refuses, one merged with `[skip ci]` included. A skipped check is no result:
+        valleys-at-ashebrook-hoa's stamps carry a skipped deploy that would hide a failed one below.
       - **Only the owner's text is a ticket**: a body, title or comment counts when the owner's account
         wrote it and made its last edit. The rest comes back apart, clipped, under `otherText`. A
         blocker or child in another repository is mentioned without its name, which may be private.
-      - **The forecast reads words, not intentions.** It matches paths a ticket names, and the last
-        folder or file name a pattern spells out. It decides only what is asked about.
-      - **The merging guide is prose, so its check is a heuristic**: a sentence that limits merges to
-        what the user asked for or named refuses the run, unless its paragraph mentions a delivery
-        run. Tried on all 13 checkouts of consumers on GitHub on 2026-12-26, it refused apexracers,
-        caitlyn-holland-vip, LeaseBook and PressGolf, and no other. `land` still reads the guide.
+      - **A blocker in a ticket's text counts like a linked one**, under `Blocked by` or on a line
+        starting with it. One in another repository leaves the ticket out, since it is not checked.
+      - **The forecast reads words, not intentions.** It matches paths a ticket names, and the words
+        of the last folder or file a pattern spells out, from five letters up. It decides only what
+        is asked about.
+      - **The merging guide is prose, so its check is a heuristic**: a sentence that leaves merges to
+        the user's request or approval refuses the run, unless its paragraph says a delivery run's
+        grant covers them. A sentence saying what a run may not do refuses it too. Tried on all 13
+        checkouts of consumers on GitHub on 2026-12-26, it refused apexracers, caitlyn-holland-vip,
+        LeaseBook, PressGolf and speed-of-light, and no other. `land` still reads the guide.
+      - **In Codex, a hook that Claude Code runs before a tool call must run there too**, by script and
+        by kind of call (shell commands, file edits), or the run is refused. Until skills#264
+        registers the guard in Codex, that refuses every repository.
       - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
         `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
         the user answers, so there the reviewer in its `config.toml` is read as well.

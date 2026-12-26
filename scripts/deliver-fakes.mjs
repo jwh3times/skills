@@ -33,7 +33,7 @@ export function comment(body, { by = OWNER, editedBy = null } = {}) {
   };
 }
 
-const elsewhere = (ref) => (typeof ref === "number" ? { number: ref, repository: { nameWithOwner: REPO } } : ref);
+const toRef = (ref) => (typeof ref === "number" ? { number: ref, repository: { nameWithOwner: REPO } } : ref);
 
 // A ready ticket the owner wrote, unless the options say otherwise. `blockedBy` and `children` list
 // numbers in this repository, whose states come from the issues beside it.
@@ -49,9 +49,9 @@ export function issue(number, options = {}) {
     labels: { nodes: labels.map((name) => ({ name })) },
     assignees: { nodes: assignees.map((login) => ({ login })) },
     renames: { nodes: renamedBy === null ? [] : [{ actor: account(renamedBy) }] },
-    subIssues: { nodes: (options.children ?? []).map(elsewhere) },
-    blockedBy: { nodes: (options.blockedBy ?? []).map(elsewhere) },
-    closedByPullRequestsReferences: { nodes: (options.closedBy ?? []).map((pr) => ({ number: pr })) },
+    subIssues: { nodes: (options.children ?? []).map(toRef) },
+    blockedBy: { nodes: (options.blockedBy ?? []).map(toRef) },
+    closedByPullRequestsReferences: { nodes: (options.closedBy ?? []).map((pr) => (typeof pr === "number" ? { number: pr, state: "OPEN" } : pr)) },
     comments: options.comments ?? [],
   };
 }

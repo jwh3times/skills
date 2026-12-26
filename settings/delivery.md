@@ -8,8 +8,9 @@ that changes one of these paths is **held**: finished, green and left open. Each
 **Writing this file opts the repository in.** Without both lists on `main` a run refuses to start,
 and nothing fills them in: propose them with the evidence, and write only what the user confirms.
 `none` is an answer, and has to be written down like any other. The merging `Guide` must allow it
-too: where it lets a merge happen only when the user names the pull request, add to that same
-paragraph or bullet that a delivery run's grant covers the pull requests the run opens.
+too: where it lets a merge happen only when the user asks for it or names the pull request, add this
+to that same paragraph or bullet: "A delivery run's grant covers the pull requests it opens." A
+sentence that says what a delivery run may not do keeps runs out.
 
 Each value is `none` or a bulleted list, one path per bullet:
 
@@ -20,7 +21,8 @@ Each value is `none` or a bulleted list, one path per bullet:
 A bullet may start with `*`, and its dash may be an em dash, an en dash or a hyphen. The regex is
 JavaScript's, holds no backtick, and is matched against the path from the repository root, with
 forward slashes and in either case: `^src/pages/` is that folder, `(^|/)wrangler\.jsonc$` that file
-anywhere. A malformed bullet or regex refuses the run, naming the line.
+anywhere. A malformed bullet or regex refuses the run and is quoted, as is an indented bullet, which
+could otherwise pass for the end of the reason above it.
 
 A run reads both lists once, from `main`, when it starts. A change to them that lands during the run,
 the run's own merges included, counts from the next one.
