@@ -28,6 +28,22 @@ instead. A malformed bullet or regex fails `node scripts/guard.mjs --check` and
 its universal rules and says why in a warning on every call. The guard is accident prevention, not
 a sandbox: a rule catches a command as written, never every way to reach the same effect.
 
+**During a delivery run** (the `deliver` skill), nobody is there to answer, so whatever the guard would
+have asked is denied, for the session that owns the run and its subagents. The reason still says
+what it would have asked, and tells the agent to park the ticket if it cannot go on without it.
+Other sessions in the clone keep their prompts, and no denial changes. A run record the guard
+cannot read counts as a run in every session; the denial says how to clear it.
+
+A repository's own hook that asks gets the same answer from the guard, and should deny instead of
+asking when it is `true`. Pass the `session_id` from the hook's input:
+
+```bash
+node scripts/guard.mjs --run-active "$session_id"   # {"active":false,"problem":null}
+```
+
+`problem` holds the text to show when the record cannot be read. A hook that gets no answer should
+take it as `true`: a wrong denial parks a ticket, and a wrong prompt stalls the run.
+
 ## Deny commands
 
 - **Read by:** `scripts/guard.mjs`

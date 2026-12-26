@@ -112,7 +112,8 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
 - `settings/agents-md.md` also holds the `mattpocock/skills` snapshot every consumer installs: its
   commit and skill list are in the `shared-skills` block's install command.
 - A skill's helper script (`skills/handoff/handoff-map.mjs`, `skills/end-session/board.mjs`,
-  `skills/land/land.mjs`, `skills/dependabot/dependabot.mjs`, `skills/test-prover/mutate.mjs`)
+  `skills/land/land.mjs`, `skills/dependabot/dependabot.mjs`, `skills/test-prover/mutate.mjs`,
+  `skills/deliver/deliver.mjs`, whose skill is not written yet)
   lives in its skill's folder and installs with it, unlike the scripts above; its test sits in
   `scripts/` so the test does not install. A skill that runs another skill's helper names it
   under `metadata: helpers:` (`end-session/board.mjs`), and `npm run build` writes it a copy in

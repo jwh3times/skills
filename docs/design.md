@@ -1102,7 +1102,8 @@ per-project install and the shared scripts are recorded under Architecture.
       mistaken command merge past a red or missing check. A pull request held by a check that
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
-    the guard is built, skills#253 and Decision 13, and delivery runs are not). The user wants two
+    the guard is built, skills#253 and Decision 13; of delivery runs, only the run record and the
+    guard's part, skills#263). The user wants two
     ways of working: gating every phase, as today, and handing over a planned batch that lands
     without them. The terms are in `GLOSSARY.md`. Two specs, the guard first, since it helps both
     ways of working.
@@ -1149,7 +1150,20 @@ per-project install and the shared scripts are recorded under Architecture.
       resolved before the guard says it cannot tell. Discarding uncommitted work still asks: about 76
       of those 94 prompts were one generated file that TirelessInvest tracked, and they ended when
       it stopped on 2026-12-06. The denials stay as they are.
-    - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling.
+    - **The run record** (built 2026-12-26, skills#263) is `deliver/run.json` in the Git directory a
+      clone's worktrees share, so a clone has one run at most and the record is never committed.
+      `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists, and holds
+      the owning session's id and the start time so far. The guard finds and reads it from files, with
+      no git call, and only when it is about to ask. The two scripts install apart, so each names the
+      path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
+      a record it cannot read, in every session, and for a call that names no session. Ending another
+      session's run, or clearing an unreadable record, takes `end --force`, on the user's word. The
+      folder has no `SKILL.md` until skills#269, so nothing installs it.
+    - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
+      run, with the session id in the reason. If it executes, no guard is on, and it fails saying so.
+    - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling. The guard's
+      own failure is denied then too. A repository's own hook gets the same answer from
+      `guard.mjs --run-active <session id>` (`settings/guard.md`).
       valleys-at-ashebrook-hoa's own production hook does the same, and stops asking about commands
       that only read local files or issues, or run npm scripts it can work out. It still asks for
       deploys, migrations, secrets and queries on the live database, and starts asking for exports

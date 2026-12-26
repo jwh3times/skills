@@ -56,7 +56,7 @@ const DIRTY = { status: " M src/a.js\n?? notes.txt\n", "rev-parse": "feat/x\n", 
 
 function bash(command, options = {}) {
   const ctx = fakeCtx(repo(options));
-  return evaluate({ tool: options.tool ?? "Bash", input: { command }, cwd: options.cwd ?? "/repo" }, ctx);
+  return evaluate({ tool: options.tool ?? "Bash", input: { command }, cwd: options.cwd ?? "/repo", session: options.session ?? null }, ctx);
 }
 
 const rules = (result) => [...(result?.reason ?? "").matchAll(/\[guard (\w+)\]/g)].map((m) => m[1]);
@@ -1051,12 +1051,91 @@ test("deny beats ask, warnings ride along, and allow is never emitted", () => {
 test("parsePayload rejects what is not a payload object", () => {
   assert.throws(() => parsePayload(""), /not a JSON hook payload/);
   assert.throws(() => parsePayload("[1]"), /payload object/);
-  assert.deepEqual(parsePayload('{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/r"}'), {
+  assert.deepEqual(parsePayload('{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/r","session_id":"s"}'), {
     tool: "Bash",
     input: { command: "ls" },
     cwd: "/r",
+    session: "s",
   });
+  assert.equal(parsePayload('{"session_id":""}').session, null);
+  assert.equal(parsePayload('{"session_id":7}').session, null);
   assert.equal(edit("Read", { file_path: "/repo/.claude/skills/x" }), null);
+});
+
+// --- Delivery runs -------------------------------------------------------------------------------
+
+const RECORD = "/repo/.git/deliver/run.json";
+const RUN = { [RECORD]: '{"session":"runner","startedAt":"2026-12-26T09:00:00.000Z"}' };
+const duringRun = (command, session, extra = {}) => bash(command, { git: DIRTY, files: RUN, session, ...extra });
+
+test("during a delivery run, what the guard would have asked is denied to the session that owns it", () => {
+  const result = duringRun("git reset --hard", "runner");
+  assert.equal(result.decision, "deny");
+  assert.match(result.reason, /delivery run/);
+  assert.ok(result.reason.includes(bash("git reset --hard", { git: DIRTY }).reason), "keeps what it would have asked");
+  assert.match(result.reason, /park the ticket/);
+});
+
+test("another session in the same clone still gets the prompt during a delivery run", () => {
+  assert.deepEqual(duringRun("git reset --hard", "someone-else"), bash("git reset --hard", { git: DIRTY }));
+});
+
+test("an edit rule's prompt is denied during a delivery run too", () => {
+  const files = { ...RUN, "/repo/docs/agents/guard.md": "## Protected paths\n\n- `^keep\\.txt$` — kept.\n", "/repo/keep.txt": "x" };
+  const write = (session) =>
+    evaluate({ tool: "Write", input: { file_path: "/repo/keep.txt", content: "y" }, cwd: "/repo", session }, fakeCtx(repo({ files })));
+  assert.equal(outcome(write("runner")), "deny");
+  assert.equal(outcome(write("someone-else")), "ask");
+});
+
+test("a delivery run changes no denial, warning or silence", () => {
+  for (const command of ["git push --force origin feat/x", "gh pr merge 1 --squash", "gh pr merge 1 --merge", "ls"]) {
+    assert.deepEqual(duringRun(command, "runner"), bash(command, { git: DIRTY }), command);
+  }
+});
+
+test("a worktree reads the run record of the clone it belongs to", () => {
+  const inWorktree = (pointer, commondir) => {
+    const files = { "/wt/.git": `gitdir: ${pointer}\n`, "/repo/.git/worktrees/wt/commondir": `${commondir}\n`, ...RUN };
+    const ctx = fakeCtx({ root: "/wt", files, git: DIRTY });
+    return outcome(evaluate({ tool: "Bash", input: { command: "git reset --hard" }, cwd: "/wt", session: "runner" }, ctx));
+  };
+  assert.equal(inWorktree("/repo/.git/worktrees/wt", "../.."), "deny");
+  assert.equal(inWorktree("../repo/.git/worktrees/wt", "/repo/.git"), "deny");
+});
+
+test("a run record the guard cannot read counts as a run in every session, and says how to clear it", () => {
+  for (const text of ["", "{", "null", "[]", "{}", '{"session":""}', '{"session":7}']) {
+    const result = duringRun("git reset --hard", "anyone", { files: { [RECORD]: text } });
+    assert.equal(result.decision, "deny", JSON.stringify(text));
+    assert.match(result.reason, /cannot be read/);
+    assert.match(result.reason, /deliver\.mjs end --force/);
+    assert.ok(result.reason.includes(RECORD));
+  }
+  // There, but unreadable: a folder in its place, or a permission error.
+  assert.equal(outcome(duringRun("git reset --hard", "anyone", { files: {}, dirs: [RECORD] })), "deny");
+});
+
+test("a call that names no session counts as the run's own", () => {
+  assert.equal(outcome(duringRun("git reset --hard", null)), "deny");
+  assert.equal(outcome(bash("git reset --hard", { git: DIRTY })), "ask");
+});
+
+test("the command that proves the guard is on is always denied, with the session id", () => {
+  const prove = "node .agents/skills/deliver/deliver.mjs prove-guard";
+  for (const files of [{}, RUN, { [RECORD]: "{" }]) {
+    const result = bash(prove, { files, session: "abc-123" });
+    assert.equal(result.decision, "deny");
+    assert.match(result.reason, /guard is on/);
+    assert.match(result.reason, /session id: abc-123$/);
+  }
+  assert.match(bash(prove).reason, /session id: unknown$/);
+  const ps = "node.exe C:\\repo\\.agents\\skills\\deliver\\deliver.mjs prove-guard";
+  assert.match(bash(ps, { tool: "PowerShell", session: "abc" }).reason, /session id: abc$/);
+  assert.match(bash(`cd sub && ${prove}`, { session: "abc" }).reason, /session id: abc$/);
+  for (const other of ["node .agents/skills/deliver/deliver.mjs status", "echo deliver.mjs prove-guard", "node x.mjs prove-guard"]) {
+    assert.equal(bash(other, { session: "abc" }), null, other);
+  }
 });
 
 // --- Spawned, as Claude Code runs it -------------------------------------------------------------
@@ -1089,6 +1168,38 @@ test("spawned: bad stdin asks, and the exit code is 0", () => {
     const out = hookOutput(result);
     assert.equal(out.permissionDecision, "ask");
     assert.match(out.permissionDecisionReason, /guard failed/);
+  });
+});
+
+test("spawned: a guard that fails during a delivery run denies instead of asking", () => {
+  withRepo((root) => {
+    mkdirSync(path.join(root, ".git", "deliver"));
+    writeFileSync(path.join(root, ".git", "deliver", "run.json"), '{"session":"runner"}');
+    const out = hookOutput(runGuard(root, "not json"));
+    assert.equal(out.permissionDecision, "deny");
+    assert.match(out.permissionDecisionReason, /guard failed/);
+  });
+});
+
+test("spawned: a repository's own hook gets the guard's answer about a run", () => {
+  withRepo((root) => {
+    const ask = (...session) => {
+      const result = runGuard(root, "", ["--run-active", ...session]);
+      assert.equal(result.status, 0);
+      return JSON.parse(result.stdout);
+    };
+    const record = path.join(root, ".git", "deliver", "run.json");
+    assert.deepEqual(ask("runner"), { active: false, problem: null });
+    mkdirSync(path.dirname(record));
+    writeFileSync(record, '{"session":"runner"}');
+    assert.deepEqual(ask("runner"), { active: true, problem: null });
+    assert.deepEqual(ask("someone-else"), { active: false, problem: null });
+    assert.equal(ask().active, true);
+    assert.equal(ask("").active, true);
+    writeFileSync(record, "{");
+    const unreadable = ask("someone-else");
+    assert.equal(unreadable.active, true);
+    assert.match(unreadable.problem, /cannot be read/);
   });
 });
 
