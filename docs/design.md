@@ -1166,7 +1166,8 @@ per-project install and the shared scripts are recorded under Architecture.
       Only the plain command is sure to be denied: behind a PowerShell assignment or `npx` it runs, and
       the run is refused, which is the safe mistake.
     - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling. The guard's
-      own failure is denied then too. A repository's own hook gets the same answer from
+      own failure is denied then too, unless it fails before it can look for a run, when it asks.
+      A repository's own hook gets the same answer from
       `guard.mjs --delivery-run <session id>` (`settings/guard.md`).
       valleys-at-ashebrook-hoa's own production hook does the same, and stops asking about commands
       that only read local files or issues, or run npm scripts it can work out. It still asks for

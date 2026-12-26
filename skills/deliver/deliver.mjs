@@ -12,8 +12,8 @@
 // session id in the reason, which is the id `start` takes. If it does run, no guard is on, and a run
 // must not start. Write it as above, a command of its own: the guard reads the words it is given, not
 // a path behind a variable or another program. `start` belongs in the checkout the session was opened
-// in, whose guard reads the record of its own clone. `end --force` ends another session's run or clears a record that cannot be read,
-// and is for the user to decide.
+// in, whose guard reads the record of its own clone. `end --force` ends another session's run or
+// clears a record that cannot be read, and is for the user to decide.
 //
 // The record is `deliver/run.json` in the Git directory that all of a clone's worktrees share, so a
 // clone has at most one run and the record is never committed. It is the only file this script
@@ -21,7 +21,7 @@
 // Every command prints one JSON object, and exits 1 with `{ "error": ... }` on failure.
 
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -40,12 +40,19 @@ function recordPath(cwd) {
   }
 }
 
+// Certainly not there, as the guard tells it. Its folder is listed because Windows calls a file
+// missing under something that is no folder. With no listing, it is missing only when the folder is.
 function isMissing(file) {
+  const folder = path.dirname(file);
   try {
-    lstatSync(file);
-    return false;
-  } catch (error) {
-    return error.code === "ENOENT";
+    return !readdirSync(folder).includes(path.basename(file));
+  } catch {
+    try {
+      lstatSync(folder);
+      return false;
+    } catch (error) {
+      return error.code === "ENOENT";
+    }
   }
 }
 

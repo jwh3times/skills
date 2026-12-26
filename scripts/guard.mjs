@@ -24,7 +24,7 @@
 // This file is shared verbatim across repositories. Change it in jwh3times/skills, copy it to all.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1977,6 +1977,22 @@ function judge(payload, ctx, post) {
 
 // --- Main ----------------------------------------------------------------------------------------
 
+// Its folder is listed because Windows calls a file missing under something that is no folder. With
+// no listing, the file is missing only when the folder is.
+function isMissing(file) {
+  const folder = path.dirname(file);
+  try {
+    return !readdirSync(folder).includes(path.basename(file));
+  } catch {
+    try {
+      lstatSync(folder);
+      return false;
+    } catch (error) {
+      return error.code === "ENOENT";
+    }
+  }
+}
+
 // The working directory, or null when it cannot be read, as once it is deleted.
 function workingDirectory() {
   try {
@@ -1993,14 +2009,7 @@ export function defaultContext({ gitBudget = GIT_BUDGET_MS } = {}) {
     root: slashes(defaultRoot),
     cwd: workingDirectory(),
     exists: (file) => existsSync(file),
-    missing: (file) => {
-      try {
-        lstatSync(file);
-        return false;
-      } catch (error) {
-        return error.code === "ENOENT";
-      }
-    },
+    missing: isMissing,
     readFile: (file) => {
       try {
         return readFileSync(file, "utf8");

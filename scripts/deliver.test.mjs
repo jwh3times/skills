@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -76,21 +77,25 @@ test("only the session that owns a run ends it, unless forced", () => {
   });
 });
 
-// Ways a record can be there and not be readable. Windows cannot make the last two without rights
-// a test should not need, or calls them missing.
+// Ways a record can be there and not be readable. Windows needs rights a test should not to make the
+// links.
 const DAMAGED = [
   ...["", "{", "null", '{"startedAt":"x"}', '{"session":""}'].map((text) => [
     JSON.stringify(text),
     (record) => writeFileSync(record, text),
   ]),
   ["a folder in its place", (record) => mkdirSync(record)],
+  ["a file where its folder belongs", (record) => {
+    rmdirSync(path.dirname(record));
+    writeFileSync(path.dirname(record), "");
+  }],
   ...(process.platform === "win32"
     ? []
     : [
         ["a link to nothing", (record) => symlinkSync("nowhere", record)],
-        ["a file where its folder belongs", (record) => {
+        ["a link to nothing where its folder belongs", (record) => {
           rmdirSync(path.dirname(record));
-          writeFileSync(path.dirname(record), "");
+          symlinkSync("nowhere", path.dirname(record));
         }],
       ]),
 ];
@@ -110,6 +115,25 @@ test("a record that cannot be read counts as an active run, for the guard too, a
       assert.equal(run("status").active, false, name);
       assert.equal(deliveryRun(guardIn(clone), "anyone").active, false, name);
     }
+  });
+});
+
+test("a start that fails with no run active gives the real error, and starts nothing", (t) => {
+  withClone(({ clone, run }) => {
+    const full = t.mock.method(fs, "writeFileSync", () => {
+      throw new Error("no space left on device");
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => run("start", "--session", "runner"), /no space left on device/);
+    } finally {
+      full.mock.restore();
+      syncBuiltinESMExports();
+    }
+    // It leaves the record's folder behind, empty, which is no run to the guard either.
+    assert.equal(run("status").active, false);
+    assert.equal(deliveryRun(guardIn(clone), "runner").active, false);
+    assert.equal(run("start", "--session", "runner").started, true);
   });
 });
 

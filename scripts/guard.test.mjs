@@ -1105,6 +1105,16 @@ test("a worktree reads the run record of the clone it belongs to", () => {
   assert.equal(inWorktree("../repo/.git/worktrees/wt", "/repo/.git"), "deny");
 });
 
+test("a submodule reads the run record of its own Git directory, not its parent repository's", () => {
+  const resetIn = (gitDir) => {
+    const files = { "/repo/sub/.git": "gitdir: ../.git/modules/sub\n", [`${gitDir}/deliver/run.json`]: RUN[RECORD] };
+    const ctx = fakeCtx({ root: "/repo/sub", files, git: DIRTY });
+    return outcome(evaluate({ tool: "Bash", input: { command: "git reset --hard" }, cwd: "/repo/sub", session: "runner" }, ctx));
+  };
+  assert.equal(resetIn("/repo/.git/modules/sub"), "deny");
+  assert.equal(resetIn("/repo/.git"), "ask");
+});
+
 test("a worktree made through a network path reads its clone's run record", () => {
   const shared = "//server/share/repo/.git";
   const files = {
