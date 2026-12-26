@@ -1,0 +1,126 @@
+// A GitHub held in memory for deliver.test.mjs: issues, open pull requests, the files under
+// docs/agents on `main`, and the checks on its newest commits.
+
+export const REPO = "acme/widgets";
+export const OWNER = "acme";
+export const MAIN = "a".repeat(40);
+
+export const HELD = `# Delivery
+
+## Held paths
+
+- \`^src/pages/\` — how the site looks is the maintainer's call.
+
+## Always held paths
+
+- \`^db/migrations/\` — a merge migrates the production database.
+`;
+
+export const TICKET = "## What to build\n\nA widget.\n\n## Acceptance criteria\n\n- [ ] It turns.\n";
+
+// `by`, `editedBy` and `renamedBy` take GONE for a deleted account, which GitHub gives as null.
+export const GONE = "(deleted)";
+const account = (login) => (login === GONE ? null : { login });
+
+export function comment(body, { by = OWNER, editedBy = null } = {}) {
+  return {
+    url: "https://github.com/acme/widgets/issues/1#issuecomment-1",
+    createdAt: "2026-12-20T00:00:00Z",
+    body,
+    author: account(by),
+    editor: editedBy === null ? null : account(editedBy),
+    lastEditedAt: editedBy === null ? null : "2026-12-21T00:00:00Z",
+  };
+}
+
+const elsewhere = (ref) => (typeof ref === "number" ? { number: ref, repository: { nameWithOwner: REPO } } : ref);
+
+// A ready ticket the owner wrote, unless the options say otherwise. `blockedBy` and `children` list
+// numbers in this repository, whose states come from the issues beside it.
+export function issue(number, options = {}) {
+  const { body = TICKET, by = OWNER, editedBy = null, renamedBy = null, labels = ["ready-for-agent"], assignees = [] } = options;
+  return {
+    typename: "Issue",
+    number,
+    title: options.title ?? `Ticket ${number}`,
+    url: `https://github.com/${REPO}/issues/${number}`,
+    state: options.state ?? "OPEN",
+    ...comment(body, { by, editedBy }),
+    labels: { nodes: labels.map((name) => ({ name })) },
+    assignees: { nodes: assignees.map((login) => ({ login })) },
+    renames: { nodes: renamedBy === null ? [] : [{ actor: account(renamedBy) }] },
+    subIssues: { nodes: (options.children ?? []).map(elsewhere) },
+    blockedBy: { nodes: (options.blockedBy ?? []).map(elsewhere) },
+    closedByPullRequestsReferences: { nodes: (options.closedBy ?? []).map((pr) => ({ number: pr })) },
+    comments: options.comments ?? [],
+  };
+}
+
+export const check = (name, conclusion = "SUCCESS") => ({
+  typename: "CheckRun",
+  name,
+  status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
+  conclusion,
+});
+
+export const commit = (messageHeadline, checks, oid = MAIN) => ({
+  oid,
+  messageHeadline,
+  statusCheckRollup: checks.length === 0 ? null : { state: "SUCCESS", contexts: { totalCount: checks.length, nodes: checks } },
+});
+
+export function fakeGitHub({
+  issues = [],
+  pulls = [],
+  files = { "delivery.md": HELD },
+  commits = [commit("Merge pull request #1", [check("test")])],
+  viewer = OWNER,
+  commentsPerPage = 100,
+  pullsPerPage = 100,
+} = {}) {
+  const byNumber = new Map(issues.map((entry) => [entry.number, entry]));
+  const page = (entry, from = 0) => ({
+    pageInfo: { hasNextPage: from + commentsPerPage < entry.comments.length, endCursor: String(from + commentsPerPage) },
+    nodes: entry.comments.slice(from, from + commentsPerPage),
+  });
+  const withState = ({ nodes }) => ({ nodes: nodes.map((ref) => ({ state: byNumber.get(ref.number)?.state ?? "OPEN", ...ref })) });
+  const blob = (text) => ({ text, isTruncated: false });
+  const answers = {
+    Main: () => ({
+      viewer: { login: viewer },
+      repository: {
+        nameWithOwner: REPO,
+        owner: { login: OWNER },
+        defaultBranchRef: {
+          name: "main",
+          target: {
+            oid: commits[0].oid,
+            settings: { object: { entries: Object.entries(files).filter(([name]) => !name.includes("/")).map(([name, text]) => ({ name, object: blob(text) })) } },
+            history: { nodes: commits },
+          },
+        },
+      },
+    }),
+    File: ({ expression }) => {
+      const text = files[expression.slice(expression.indexOf(":") + 1)];
+      return { repository: { object: text === undefined ? null : blob(text) } };
+    },
+    Pulls: ({ after }) => {
+      const from = Number(after ?? 0);
+      const nodes = pulls.slice(from, from + pullsPerPage).map((pull) => ({ headRefName: "topic", body: "", ...pull }));
+      const pageInfo = { hasNextPage: from + pullsPerPage < pulls.length, endCursor: String(from + pullsPerPage) };
+      return { repository: { pullRequests: { pageInfo, nodes } } };
+    },
+    Issues: (_, query) => ({
+      repository: Object.fromEntries(
+        [...query.matchAll(/i(\d+): issueOrPullRequest/g)].map(([, number]) => {
+          const entry = byNumber.get(Number(number));
+          if (!entry || entry.typename !== "Issue") return [`i${number}`, entry ?? null];
+          return [`i${number}`, { ...entry, comments: page(entry), subIssues: withState(entry.subIssues), blockedBy: withState(entry.blockedBy) }];
+        }),
+      ),
+    }),
+    Comments: ({ number, after }) => ({ repository: { issue: { comments: page(byNumber.get(number), Number(after)) } } }),
+  };
+  return (query, variables) => answers[/^query (\w+)/.exec(query)[1]](variables, query);
+}

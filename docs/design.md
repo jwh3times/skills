@@ -403,6 +403,14 @@ does not answer itself, so the universal git rules missed `cst reset --hard` and
 `cst git push --force`. Listed as a setting rather than built in, so the shared script names no
 consumer's tool; repository rules still match the command as written.
 
+### `docs/agents/delivery.md` — deliver-only
+
+As built (2026-12-26, Decision 18, skills#265): `settings/delivery.md` holds `Held paths` (held
+unless the maintainer lifts them for a run) and `Always held paths` (migrations first), each `none`
+or regex bullets with a reason, as the guard's rules are written. Neither has a default, and a
+missing one refuses the run, so writing the file is how a repository opts in. No skill installs the
+definition until skills#269 adds `deliver`'s `SKILL.md`.
+
 ### `docs/agents/handoffs.md` — repo part of handoff/lets-go/what-next
 
 | Setting | Found |
@@ -1104,8 +1112,8 @@ per-project install and the shared scripts are recorded under Architecture.
       mistaken command merge past a red or missing check. A pull request held by a check that
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
-    the guard is built, skills#253 and Decision 13; of delivery runs, only the run record and the
-    guard's part, skills#263). The user wants two
+    the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
+    guard's part, skills#263, and preflight, skills#265). The user wants two
     ways of working: gating every phase, as today, and handing over a planned batch that lands
     without them. The terms are in `GLOSSARY.md`. Two specs, the guard first, since it helps both
     ways of working.
@@ -1154,17 +1162,42 @@ per-project install and the shared scripts are recorded under Architecture.
       it stopped on 2026-12-06. The denials stay as they are.
     - **The run record** (built 2026-12-25, skills#263) is `deliver/run.json` in the Git directory a
       clone's worktrees share, so a clone has one run at most and the record is never committed.
-      `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists, and holds
-      the owning session's id and the start time so far. The guard finds and reads it from files, with
+      `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
+      the owning session's id, the start time, the `main` commit planned from, the tickets in order,
+      the ones left out, the maintainer's answers, and both held-path lists with what was lifted
+      (skills#265), so a change to the lists that lands during the run does not reach it. It holds no
+      ticket text, which is read again when the ticket starts. The guard finds and reads it from files, with
       no git call, and only when it is about to ask. The two scripts install apart, so each names the
       path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
       a record it cannot read, in every session, and for a call that names no session. Ending another
       session's run, or clearing an unreadable record, takes `end --force`, on the user's word. The
       folder has no `SKILL.md` until skills#269, so nothing installs it.
+    - **Preflight** (built 2026-12-26, skills#265) is `deliver.mjs plan`, which changes nothing, and
+      `start`, which makes the same checks again and records the run. Settled while building it:
+      - **Every refusal comes back at once**, each with how to clear it, as does every question.
+      - **The settings come from the `main` commit whose checks are judged**, through GitHub, so an
+        unmerged edit to the held paths counts for nothing.
+      - **`main` is judged on its newest merge and any stamp commit above it**, since a stamp's
+        `[skip ci]` leaves it few checks of its own or none. A merge no check has reported on refuses.
+      - **Only the owner's text is a ticket**: a body, title or comment counts when the owner's account
+        wrote it and made its last edit. The rest comes back apart, clipped, under `otherText`. A
+        blocker or child in another repository is mentioned without its name, which may be private.
+      - **The forecast reads words, not intentions.** It matches paths a ticket names, and the last
+        folder or file name a pattern spells out. It decides only what is asked about.
+      - **The merging guide is prose, so its check is a heuristic**: a sentence that limits merges to
+        what the user asked for or named refuses the run, unless its paragraph mentions a delivery
+        run. Tried on all 13 checkouts of consumers on GitHub on 2026-12-26, it refused apexracers,
+        caitlyn-holland-vip, LeaseBook and PressGolf, and no other. `land` still reads the guide.
+      - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
+        `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
+        the user answers, so there the reviewer in its `config.toml` is read as well.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
-      run, with the session id in the reason. If it executes, no guard is on, and it fails saying so.
-      Only the plain command is sure to be denied: behind a PowerShell assignment or `npx` it runs, and
-      the run is refused, which is the safe mistake.
+      run, with the session id in the reason, and since skills#265 the permission mode and the
+      checkout the guard protects, as the options `plan` and `start` take. A run started from a
+      nested or other clone, whose record this guard would never read, is refused by that checkout.
+      If it executes, no guard is on, and it fails saying so. Only the plain command is sure to be
+      denied: behind a PowerShell assignment or `npx` it runs, and the run is refused, which is the
+      safe mistake.
     - **During a run, ask becomes deny**, so the ticket parks instead of the run stalling. The guard's
       own failure is denied then too, unless it fails before it can look for a run, when it asks.
       A repository's own hook gets the same answer from
