@@ -807,23 +807,39 @@ function hooksRefusal(cwd) {
 // repository's owner allows runs by writing this sentence, and without it none starts.
 const GRANT = "A delivery run's grant covers the pull requests it opens.";
 
+// A line that opens a fenced code block, alone or as the first line of list items.
+const FENCE = /^( *)((?:(?:[-*+]|\d+[.)]) +)*)(`{3,}(?![^\n]*`)|~{3,})[^\n]*/m;
+
 // Markdown without its comments and fenced code blocks. One that is never closed runs to the end, as
 // GitHub shows it, and a mark of one kind inside the other is only text.
 function shownText(markdown) {
-  let rest = markdown;
+  let rest = markdown.replaceAll("\t", "    ");
   let shown = "";
   for (;;) {
     const comment = rest.indexOf("<!--");
-    const fence = /^ {0,3}(`{3,}(?![^\n]*`)|~{3,})[^\n]*/m.exec(rest);
+    const fence = FENCE.exec(rest);
     if (comment < 0 && !fence) return shown + rest;
     const inComment = comment >= 0 && (!fence || comment < fence.index);
-    const start = inComment ? comment : fence.index;
-    shown += rest.slice(0, start);
-    rest = rest.slice(start + (inComment ? 4 : fence[0].length));
-    const end = inComment ? /-->/.exec(rest) : new RegExp(`^ {0,3}${fence[1]}${fence[1][0]}*[ \\t]*$`, "m").exec(rest);
-    if (!end) return shown;
-    rest = rest.slice(end.index + end[0].length);
+    shown += rest.slice(0, inComment ? comment : fence.index);
+    const end = inComment ? commentEnd(rest, comment) : fenceEnd(rest, fence);
+    if (end === null) return shown;
+    rest = rest.slice(end);
   }
+}
+
+function commentEnd(text, start) {
+  const close = text.indexOf("-->", start + 4);
+  return close < 0 ? null : close + 3;
+}
+
+// A block closes with as many of its own marks, at about its own depth: a mark further out belongs to
+// whatever follows the list item, and one further in is part of the code.
+function fenceEnd(text, { index, 0: opener, 1: indent, 2: bullets, 3: mark }) {
+  const column = indent.length + bullets.length;
+  const least = bullets ? column : Math.max(0, column - 3);
+  const from = index + opener.length;
+  const close = new RegExp(`^ {${least},${Math.max(3, column)}}${mark}${mark[0]}* *$`, "m").exec(text.slice(from));
+  return close && from + close.index + close[0].length;
 }
 
 // Whether the guide says so as a sentence of its own, in any paragraph or bullet, however it is
