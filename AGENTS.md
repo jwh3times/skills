@@ -115,7 +115,8 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   `skills/land/land.mjs`, `skills/dependabot/dependabot.mjs`, `skills/test-prover/mutate.mjs`,
   `skills/deliver/deliver.mjs`, whose skill is not written yet)
   lives in its skill's folder and installs with it, unlike the scripts above; its test sits in
-  `scripts/` so the test does not install. A skill that runs another skill's helper names it
+  `scripts/` so the test does not install (`deliver.test.mjs` with its fake GitHub,
+  `deliver-fakes.mjs`). A skill that runs another skill's helper names it
   under `metadata: helpers:` (`end-session/board.mjs`), and `npm run build` writes it a copy in
   its own folder. Edit only the source, `skills/end-session/board.mjs`; the copies are generated,
   and `npm run check` fails when one drifts, when a skill calls another skill's copy, or when a
