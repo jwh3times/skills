@@ -134,9 +134,14 @@ export function fakeGitHub({
       const pageInfo = { hasNextPage: from + pullsPerPage < open.length, endCursor: String(from + pullsPerPage) };
       return { repository: { pullRequests: { pageInfo, nodes } } };
     },
-    Pull: ({ number }) => {
+    Pull: ({ number }, query) => {
       const found = pulls.find((entry) => entry.number === number);
-      return { repository: { defaultBranchRef: { name: "main" }, pullRequest: found ? pull(number, found) : null } };
+      if (!found) return { repository: { defaultBranchRef: { name: "main" }, pullRequest: null } };
+      // Only the fields the query asks for, as GitHub answers.
+      const fields = Object.entries(pull(number, found)).filter(([field]) => new RegExp(`\\b${field}\\b`).test(query));
+      const answer = Object.fromEntries(fields);
+      if (answer.mergeCommit && !/parents \{ totalCount \}/.test(query)) answer.mergeCommit = { oid: answer.mergeCommit.oid };
+      return { repository: { defaultBranchRef: { name: "main" }, pullRequest: answer } };
     },
     Issues: (_, query) => ({
       repository: Object.fromEntries(
@@ -149,5 +154,8 @@ export function fakeGitHub({
     }),
     Comments: ({ number, after }) => ({ repository: { issue: { comments: page(byNumber.get(number), Number(after)) } } }),
   };
-  return (query, variables) => answers[/^query (\w+)/.exec(query)[1]](variables, query);
+  return (query, variables) => {
+    if (`${variables.owner}/${variables.name}` !== REPO) throw new Error(`no repository ${variables.owner}/${variables.name}`);
+    return answers[/^query (\w+)/.exec(query)[1]](variables, query);
+  };
 }

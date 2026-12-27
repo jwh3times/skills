@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Decides whether a delivery run can start, what it will do and what it does next, and keeps its
-// record: the tickets in order and where each stands, the maintainer's answers and the held paths. The
-// limits of a run are applied here, so none depends on an agent remembering it. The shared guard (`scripts/guard.mjs`) reads
-// the same record, and while a run is active it denies the session that owns it whatever it would
-// have asked, since nobody is there to answer.
+// record: the tickets in order and where each stands, the maintainer's answers and the held paths.
+// The limits of a run are applied here, so none depends on an agent remembering it. The shared guard
+// (`scripts/guard.mjs`) reads the same record, and while a run is active it denies the session that
+// owns it whatever it would have asked, since nobody is there to answer.
 //
 //   node .agents/skills/deliver/deliver.mjs prove-guard
 //   node .agents/skills/deliver/deliver.mjs plan  <n>... <options>
@@ -36,28 +36,38 @@
 // `setting:<topic>/<name>`. It may also lift a held path no question named. `end --force` ends
 // another session's run or clears a record that cannot be read, and is for the user to decide.
 //
-// `event` reports one thing that happened, and answers with `next`, the next action. `next` alone
-// says it again, after a compaction for instance. The actions, with the events that answer them:
+// `event` reports one thing that happened, and answers with `next`, the next action: its `ticket`, its
+// `pr` once there is one, and `then`, the moves that can follow. `next` alone says it again, after a
+// compaction for instance. The actions, with the events that answer them:
 //   start      make the checkout ready for the ticket, then `started`: the ticket is read again, and
 //              `main` must be green
-//   implement  work on `text`, the ticket as its owner has it now, until `opened --pr <n>`
+//   implement  work on `text`, the ticket as its owner has it now (null when the issue is gone), until
+//              `opened --pr <n>`
 //   check      wait for the checks and reviews: `green`, or `problem --problem <name>...`
-//   fix        fix `problems`, then `fixed --text <what was done>`
+//   fix        fix `problems`, in round `round` of five, then `fixed --text <what was done>`
 //   land       `merged`, `held --text <why>` or `merge-refused --text <what was said>`
 //   watch      wait for the merge's release and deploys: `settled`, or `release-failed` or
 //              `deploy-failed` with `--text <evidence>`
-//   wait       `main` is not known to be green yet, for `reason`: report `started` again later
-//   halt       stop, with `why`, `reason`, `evidence` and `lastMerge`, whose `revert` is a command
-//              for the user: never run it. No event is taken after it
+//   wait       `main` is not known to be green yet, for `reason`: report `started` again later. When
+//              no check will ever report on it, that is `main-red`: a person has to look
+//   halt       stop, with `why`, `reason` and `evidence`. After a red `main` or a failed release or
+//              deploy, `lastMerge` is this run's last merge, if it made one, and its `revert` a command
+//              for the user: never run it. No move is taken after it
 //   finish     nothing is left to do
-// Before its merge, a ticket also takes `park --why <why> --text <reason>`, for what only the
-// maintainer can give: a `decision`, a step for the `maintainer`, a `denied` command it can't do
-// without, an open `disagreement` about correctness or security, or somebody else's `thread`.
-// `main-red --text <evidence>` can come at any time, and names no ticket. For the report there are
-// `bump --level minor|major [--version <v>]` (an unapproved major parks the ticket), `companion
-// --commit <sha>`, `comment --url <url> --how fixed|answered` (answered with a --text) and `denied
-// --text <command>`. `--text-file <file>` can replace any --text, and is the way to pass text that a
-// shell or the guard would read as something else.
+// These can come at other times too:
+//   problem    from `implement` to `land`, for something this run can fix
+//   park       before the merge, with `--why <why> --text <reason>`, for what only the maintainer can
+//              give: a `decision`, a step for the `maintainer`, a `denied` command it can't do without,
+//              an open `disagreement` about correctness or security, or somebody else's `thread`
+//   bump       before the merge: `--level minor|major [--version <v>]`. A major one that was not
+//              approved at preflight parks the ticket
+//   merge-refused  whenever the harness refuses a merge, also one tried too early
+//   main-red   at any time, with `--text <evidence>`. It names no ticket
+// And these are for the report, at any time and about any ticket of the run, a halted one included:
+// `companion --commit <sha>`, `comment --url <url> --how fixed|answered` (answered with a --text) and
+// `denied --text <command>`. A denied merge halts the run as `merge-refused` does.
+// `--text-file <file>` can replace any --text, and is the way to pass text that a shell or the guard
+// would read as something else.
 //
 // A problem is known by its name: a check's name, `conflict`, a review thread's link. Give one that
 // comes back the same name, from `fixedBefore`. One that survives two fixes parks the ticket, and so
@@ -66,8 +76,9 @@
 // `report` gives the facts for the final report, and so does `end`, which removes the record.
 //
 // The record is `deliver/run.json` in the Git directory that all of a clone's worktrees share, so a
-// clone has at most one run and the record is never committed. It is the only file this script
-// writes. `scripts/guard.mjs` also names that path and reads `session` from it: change both.
+// clone has at most one run and the record is never committed. This script writes only that file, and
+// `run.json.new` beside it for a moment, to replace it whole. `scripts/guard.mjs` also names that
+// path and reads `session` from it: change both.
 // Every command prints one JSON object, and exits 1 with `{ "error": ... }` on failure.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -173,7 +184,11 @@ function ownRun(record, session) {
   return run;
 }
 
-const isWhole = (run) => Array.isArray(run?.tickets) && Array.isArray(run.log) && run.tickets.every((ticket) => STATES.includes(ticket?.state));
+const isWhole = (run) =>
+  [run?.tickets, run?.leftOut, run?.specs, run?.parksInARow, run?.log].every(Array.isArray) &&
+  typeof run.repository === "string" &&
+  Boolean(run.answers) &&
+  run.tickets.every((ticket) => STATES.includes(ticket?.state));
 
 // Written beside the record and moved over it, so the guard never reads half of one.
 function saveRun(record, run) {
@@ -1065,7 +1080,7 @@ function checkOptions(cwd, positionals, options) {
 
 function plan(record, { positionals, values: options }, { cwd, graphql, codexHome }) {
   const { numbers, owner, name } = checkOptions(cwd, positionals, options);
-  const github = (query, variables = {}) => graphql(query, { owner, name, ...variables });
+  const github = githubOf({ repository: `${owner}/${name}` }, graphql);
   const main = readMain(github);
   const { tickets: unordered, leftOut, specs, otherText, notes } = readTickets(github, main, numbers);
   const { ordered, cycles } = orderTickets(unordered);
@@ -1193,9 +1208,10 @@ function end(record, { values: { session, force } }) {
       throw new DeliverError(`This clone's delivery run belongs to session ${run.session}. If the user wants it ended from here, use ${FORCE}.`);
     }
   }
+  const facts = isWhole(run) ? factsOf(run) : null;
   // The folder holds nothing else, and removing it clears whatever stands in the record's place.
   rmSync(path.dirname(record), { recursive: true });
-  return { ended: true, run, report: isWhole(run) ? factsOf(run) : null };
+  return { ended: true, run, report: facts };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1241,18 +1257,19 @@ function nextAction(run) {
     ...(stage === "fixing" ? { problems: ticket.problems, round: fixes.length + 1 } : {}),
     // The names to use again if one of these comes back.
     ...(fixes.length > 0 ? { fixedBefore: [...new Set(fixes.flatMap((entry) => entry.problems))] } : {}),
-    then: Object.keys(EVENTS).filter((name) => EVENTS[name].from.includes(stage)),
+    then: Object.keys(EVENTS).filter((name) => EVENTS[name].from?.includes(stage)),
   };
 }
 
-// The next action, with the ticket's own text as it is now where someone is about to work from it.
-function withText(run, github) {
+// The next action, with the ticket's text as it is now where someone is about to work from it: the
+// owner's in the action, and anyone else's apart from it.
+function answer(run, github) {
   const next = nextAction(run);
-  if (!["implement", "fix"].includes(next.action)) return next;
+  if (!["implement", "fix"].includes(next.action)) return { next };
   const issue = readIssues(github, [next.ticket]).get(next.ticket);
-  if (issue?.typename !== "Issue") return { ...next, text: null };
-  const { title, body, brief, comments } = readText(issue, run.repository.split("/")[0]);
-  return { ...next, text: { title, body, brief, comments } };
+  if (issue?.typename !== "Issue") return { next: { ...next, text: null } };
+  const { title, body, brief, comments, otherText } = readText(issue, run.repository.split("/")[0]);
+  return { next: { ...next, text: { title, body, brief, comments } }, otherText };
 }
 
 function halt({ run, now }, why, reason, evidence, ticket = null) {
@@ -1282,17 +1299,32 @@ function park(context, why, reason) {
   setDependentsAside(run);
   run.parksInARow.push(ticket.number);
   if (run.parksInARow.length < MAX_PARKS) return;
-  halt(context, "two-parks", `${run.parksInARow.map((number) => `#${number}`).join(" and ")} were parked one after the other, each for a reason of its own`, null);
+  halt(
+    context,
+    "two-parks",
+    `${run.parksInARow.map((number) => `#${number}`).join(" and ")} were parked one after the other, each for a reason of its own`,
+    run.parksInARow.map((number) => `#${number}: ${run.tickets.find((entry) => entry.number === number).reason}`).join("\n"));
 }
 
 function refuseMerge(context, evidence) {
+  const { ticket } = context;
   // Its pull request stays open and is no longer landing: nothing may offer that merge again.
-  context.ticket.state = "open";
-  halt(context, "merge-refused", `the merge of #${context.ticket.pr} was refused`, evidence, context.ticket.number);
+  if (ticket.state === "landing") ticket.state = "open";
+  halt(context, "merge-refused", ticket.pr ? `the merge of #${ticket.pr} was refused` : "a merge was refused", evidence, ticket.number);
 }
 
-// A refused merge told as any other denied command is still one.
-const MERGES = /\bgh\s+pr\s+(?:-\S+\s+\S+\s+)*merge\b|\/pulls\/\d+\/merge\b|\bmergePullRequest\b/;
+const MERGE_COMMAND = /\bgh(?:\.exe)?\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*pr\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*merge\b|\/pulls\/\d+\/merge\b|\bmergePullRequest\b/;
+
+// What was refused, when an event tells of a refused merge under another name, or null. Nothing may
+// merge after one, so a doubt counts as one: while a ticket is landing, a denied command that speaks
+// of merging, or any other event that says a merge was refused.
+function refusedMerge(name, ticket, { why, text = "", problem = [] }) {
+  const told = [text, ...problem].filter(Boolean).join("\n");
+  const landing = ticket.state === "landing" && /\bmerg/i.test(told);
+  if (name === "denied" || why === "denied") return landing || MERGE_COMMAND.test(told) ? told : null;
+  const refusal = ["problem", "park", "held"].includes(name) && /\b(?:refus|den(?:y|ied)|reject|declin)/i.test(told);
+  return landing && refusal ? told : null;
+}
 
 function readPull(github, number) {
   const { repository } = github(PULL_QUERY, { number });
@@ -1331,11 +1363,11 @@ function rereadTicket(github, main, run, number) {
   return { otherText, title, route, reasons: [...new Set(reasons)], dependsOn: aside.map((ref) => run.tickets.find((entry) => entry.number === ref.number)) };
 }
 
-const IN_HAND = ["implementing", "fixing", "open", "landing", "merged"];
 const UNMERGED = ["implementing", "fixing", "open", "landing"];
 
 // Each event: the stages it can happen at, the options it needs and those it may take, and what it
-// changes. One with `anyTime` is about the run and names no ticket.
+// changes. One with `ofRun` is about the run and names no ticket. One with no stages is a note for the
+// report, about any ticket of the run at any time.
 const EVENTS = {
   started: {
     from: ["waiting"],
@@ -1354,7 +1386,6 @@ const EVENTS = {
         setAside(ticket, dependsOn[0]);
         setDependentsAside(run);
       } else ticket.state = "implementing";
-      return { otherText };
     },
   },
   opened: {
@@ -1370,14 +1401,16 @@ const EVENTS = {
   problem: {
     from: UNMERGED,
     needs: ["problem"],
-    takes: ["text"],
     apply(context) {
       const { run, ticket, options } = context;
+      // Taken quietly, a fix that failed would never count.
+      const again = options.problem.filter((name) => ticket.problems?.includes(name));
+      if (again.length > 0) throw new DeliverError(`${again.join(", ")} already waits for a fix. If one was tried, report fixed first, then the problem again.`);
       const fixes = fixesOf(run, ticket);
       const worn = options.problem.find((name) => fixes.filter((entry) => entry.problems.includes(name)).length >= MAX_FIXES);
       if (worn) return park(context, "same-problem", `${worn} survived ${MAX_FIXES} fixes`);
       if (fixes.length >= MAX_ROUNDS) return park(context, "rounds", `it has had ${MAX_ROUNDS} rounds of fixes, and still has: ${options.problem.join(", ")}`);
-      ticket.problems = [...new Set([...(ticket.problems ?? []), ...options.problem])];
+      ticket.problems = [...(ticket.problems ?? []), ...new Set(options.problem)];
       if (ticket.state === "landing") ticket.state = "open";
     },
   },
@@ -1424,12 +1457,12 @@ const EVENTS = {
     },
   },
   park: {
-    from: UNMERGED,
+    from: ["waiting", ...UNMERGED],
     needs: ["why", "text"],
     choices: { why: ["decision", "maintainer", "denied", "disagreement", "thread"] },
     apply: (context) => park(context, context.options.why, context.options.text),
   },
-  "merge-refused": { from: ["landing"], needs: ["text"], apply: (context) => refuseMerge(context, context.options.text) },
+  "merge-refused": { from: UNMERGED, needs: ["text"], apply: (context) => refuseMerge(context, context.options.text) },
   "release-failed": {
     from: ["merged"],
     needs: ["text"],
@@ -1440,20 +1473,20 @@ const EVENTS = {
     needs: ["text"],
     apply: (context) => halt(context, "deploy-failed", `a deploy of #${context.ticket.pr} failed`, context.options.text, context.ticket.number),
   },
-  "main-red": { from: Object.keys(ACTIONS), anyTime: true, needs: ["text"], apply: (context) => halt(context, "main-red", "main is red", context.options.text) },
-  // What the grant decided for the maintainer, for the report.
+  "main-red": { from: Object.keys(ACTIONS), ofRun: true, needs: ["text"], apply: (context) => halt(context, "main-red", "main is red", context.options.text) },
   bump: {
     from: UNMERGED,
     needs: ["level"],
     takes: ["version", "text"],
     choices: { level: ["minor", "major"] },
     apply(context) {
-      const { run, ticket, options } = context;
-      if (options.level === "major" && run.answers[`major:${ticket.number}`] !== true) park(context, "major-bump", "it needs a major version bump, which was not approved when the run started");
+      const { run, ticket, options, entry } = context;
+      if (options.level !== "major" || run.answers[`major:${ticket.number}`] === true) return;
+      entry.notMade = true;
+      park(context, "major-bump", "it needs a major version bump, which was not approved when the run started");
     },
   },
   companion: {
-    from: IN_HAND,
     needs: ["commit"],
     takes: ["text"],
     apply({ options }) {
@@ -1461,7 +1494,6 @@ const EVENTS = {
     },
   },
   comment: {
-    from: IN_HAND,
     needs: ["url", "how"],
     takes: ["text"],
     choices: { how: ["fixed", "answered"] },
@@ -1469,18 +1501,12 @@ const EVENTS = {
       if (options.how === "answered" && !options.text) throw new DeliverError("comment --how answered needs --text or --text-file: the reason given");
     },
   },
-  denied: {
-    from: IN_HAND,
-    needs: ["text"],
-    apply(context) {
-      if (context.ticket.state === "landing" && MERGES.test(context.options.text)) refuseMerge(context, context.options.text);
-    },
-  },
+  denied: { needs: ["text"], apply() {} },
 };
 
 // An event's options as given, checked against what it takes.
 function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
-  const { needs = [], takes = [], choices = {}, anyTime = false } = EVENTS[name];
+  const { needs = [], takes = [], choices = {}, ofRun = false } = EVENTS[name];
   const options = { ...given };
   if (given["text-file"] !== undefined) {
     if (given.text !== undefined) throw new DeliverError("give --text or --text-file, not both");
@@ -1490,9 +1516,9 @@ function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   }
   if (options.text !== undefined) options.text = options.text.replaceAll("\r\n", "\n").trim();
   if (options.problem) options.problem = options.problem.map((problem) => problem.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
-  const extra = [...Object.keys(options).filter((option) => ![...needs, ...takes].includes(option)), ...(anyTime && ticket !== undefined ? ["ticket"] : [])];
+  const extra = [...Object.keys(options).filter((option) => ![...needs, ...takes].includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
   if (extra.length > 0) throw new DeliverError(`${name} does not take ${extra.map((option) => `--${option}`).join(", ")}`);
-  const lacking = [...(anyTime || ticket !== undefined ? [] : ["ticket"]), ...needs.filter((option) => !options[option]?.length)];
+  const lacking = [...(ofRun || ticket !== undefined ? [] : ["ticket"]), ...needs.filter((option) => !options[option]?.length)];
   if (lacking.length > 0) throw new DeliverError(`${name} needs ${lacking.map((option) => (option === "text" ? "--text or --text-file" : `--${option}`)).join(", ")}`);
   for (const [option, values] of Object.entries(choices)) {
     if (!values.includes(options[option])) throw new DeliverError(`--${option} takes one of: ${values.join(", ")}`);
@@ -1509,39 +1535,56 @@ function event(record, { positionals: [name, ...rest], values }, { cwd, now, gra
   if (!Object.hasOwn(EVENTS, name ?? "") || rest.length > 0) throw new DeliverError(`event takes one of: ${Object.keys(EVENTS).join(", ")}`);
   if (!values.session) throw new DeliverError("event needs --session <id>");
   const run = ownRun(record, values.session);
-  if (run.halted) throw new DeliverError(`The run halted: ${run.halted.reason}. It takes no more events: report, then end it.`);
+  const { from, ofRun, apply } = EVENTS[name];
+  if (run.halted && from) throw new DeliverError(`The run halted: ${run.halted.reason}. It takes no more moves: report, then end it.`);
   const options = eventOptions(name, values, cwd);
-  const { from, anyTime, apply } = EVENTS[name];
-  const ticket = anyTime ? null : currentTicket(run);
-  if (!anyTime) {
-    if (String(ticket?.number) !== values.ticket.replace("#", "")) throw new DeliverError(`the run is at ${ticket ? `#${ticket.number}` : "its end"}, not #${values.ticket.replace("#", "")}`);
-    if (!from.includes(stageOf(ticket))) {
-      throw new DeliverError(`#${ticket.number} is ${stageOf(ticket)}, so ${name} cannot happen now. What can: ${nextAction(run).then.join(", ")}`);
-    }
-  }
+  const ticket = ofRun ? null : eventTicket(run, name, values.ticket.replace("#", ""));
   const github = githubOf(run, graphql);
-  const { problem, ...fields } = options;
-  const entry = { event: name, at: now().toISOString(), ...(ticket ? { ticket: ticket.number } : {}), ...fields, ...(problem ? { problems: problem } : {}) };
-  const result = apply({ run, ticket, options, github, now, entry }) ?? {};
-  // Waiting is no event: nothing happened yet.
-  if (result.next) return result;
-  run.log.push(entry);
+  const context = { run, ticket, options, github, now };
+  const refused = ticket && !run.halted ? refusedMerge(name, ticket, options) : null;
+  if (refused !== null) {
+    context.entry = { event: "merge-refused", ticket: ticket.number, text: refused };
+    refuseMerge(context, refused);
+  } else {
+    const { problem, ...fields } = options;
+    context.entry = { event: name, ...(ticket ? { ticket: ticket.number } : {}), ...fields, ...(problem ? { problems: problem } : {}) };
+    const result = apply(context);
+    // Waiting is no event: nothing happened yet.
+    if (result?.next) return result;
+  }
+  run.log.push(context.entry);
+  // As it will be read back, so that `next` gives the same answer later.
   const saved = JSON.parse(JSON.stringify(run));
-  const next = withText(saved, github);
+  // Answered before it is saved: when GitHub fails here, the event can be reported again.
+  const answered = answer(saved, github);
+  if (answered.otherText) saved.tickets.find((entry) => entry.number === answered.next.ticket).otherText = answered.otherText;
   saveRun(record, saved);
-  return { ...result, next };
+  return answered;
+}
+
+// The ticket an event is about: the one the run is at, for a move, and any on its list, for a note.
+function eventTicket(run, name, number) {
+  const { from } = EVENTS[name];
+  const ticket = from ? currentTicket(run) : run.tickets.find((entry) => String(entry.number) === number);
+  if (!from && !ticket) throw new DeliverError(`#${number} is not on the run's list`);
+  if (String(ticket?.number) !== number) throw new DeliverError(`the run is at ${ticket ? `#${ticket.number}` : "its end"}, not #${number}`);
+  if (from && !from.includes(stageOf(ticket))) {
+    throw new DeliverError(`#${ticket.number} is ${stageOf(ticket)}, so ${name} cannot happen now. What can: ${nextAction(run).then.join(", ")}`);
+  }
+  return ticket;
 }
 
 function next(record, _args, { graphql }) {
   const run = ownRun(record);
-  return { next: withText(run, githubOf(run, graphql)) };
+  return answer(run, githubOf(run, graphql));
 }
 
 // What the final report is written from.
 function factsOf(run) {
   const list = (state, more, among = () => true) =>
     run.tickets.filter((ticket) => ticket.state === state && among(ticket)).map((ticket) => ({ number: ticket.number, title: ticket.title, url: ticket.url, pr: ticket.pr, ...more(ticket) }));
-  const notes = (name) => logged(run, name).map(({ event: _event, at: _at, ...note }) => note);
+  const notes = (name) => logged(run, name).map(({ event: _event, ...note }) => note);
+  const isDenial = (entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied";
   const isAside = (ticket) => ticket.why === "set-aside";
   const unreached = run.halted ? `the run halted first: ${run.halted.reason}` : "the run had not reached it";
   return {
@@ -1556,11 +1599,11 @@ function factsOf(run) {
     leftOut: [...run.leftOut, ...list("left out", ({ reason }) => ({ reasons: [reason] }))],
     unfinished: ["implementing", "open", "landing"].flatMap((state) => list(state, () => ({ state }))),
     neverStarted: list("waiting", () => ({ reason: unreached })),
-    bumps: notes("bump"),
+    bumps: notes("bump").filter((bump) => !bump.notMade),
     companionCommits: notes("companion"),
     fixes: notes("fixed"),
     comments: notes("comment"),
-    denied: [...notes("denied"), ...notes("merge-refused")],
+    denied: run.log.filter(isDenial).map(({ ticket, text }) => ({ ticket, text })),
     otherText: run.tickets.flatMap((ticket) => ticket.otherText ?? []),
   };
 }

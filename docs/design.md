@@ -1140,8 +1140,8 @@ per-project install and the shared scripts are recorded under Architecture.
       repository reserves. **Park**, for a product decision, a step only the user can take, or a fix
       that failed twice; its dependents are set aside with it. **Halt**, on a red `main`, a failed
       release or deploy, two parks in a row, each for its own reason, or a refused merge. A halt notifies the user where
-      the harness can and gives the revert command; it never reverts, because a revert deploys
-      again and does not undo a migration.
+      the harness can and, for a red `main` or a failed release or deploy, gives the revert command.
+      It never reverts, because a revert deploys again and does not undo a migration.
     - **Merges that deploy are allowed; listed paths are held.** Five consumers migrate a production
       database on merge (apexracers, magic-agenda, Nearcited, PressGolf, TirelessInvest), two of them
       with no workflow that shows it. Each repository lists its held paths, migrations first, and
@@ -1166,8 +1166,9 @@ per-project install and the shared scripts are recorded under Architecture.
       clone's worktrees share, so a clone has one run at most and the record is never committed.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
       the owning session's id, the start time, the repository, the `main` commit planned from, the
-      tickets in order, the ones left out, the maintainer's answers, and both held-path lists with
-      what was lifted (skills#265), so a change to the lists that lands during the run does not reach
+      tickets in order and where each stands, the ones left out, the specs they came from, every event
+      reported, the parks in a row, the maintainer's answers, and both held-path lists with what was
+      lifted (skills#265, skills#266), so a change to the lists that lands during the run does not reach
       it. Of the owner's text it holds only the title: the rest is read again when the ticket
       starts, and anyone else's text found then is kept, clipped, for the report (skills#266). The guard finds and reads the record from files, with no git call, and
       only when it is about to ask. The two scripts install apart, so each names the path, and
@@ -1221,16 +1222,25 @@ per-project install and the shared scripts are recorded under Architecture.
       - **A problem is what its name says**, since a script can't tell whether two red checks are one
         problem. The names already fixed come back with each action, to be used again, and the limit
         of five rounds catches one that is renamed.
-      - **Rounds count from the first fix, before the pull request too.** #260 counts those of the
-        pull request. One a subagent can't open would otherwise be sent back without end.
-      - **A second problem report before the fix is the same round.** Five rounds are allowed and a
-        problem left after the fifth parks, so a green fifth round lands.
+      - **Rounds count from the first fix, before the pull request too.** #260 counts only those of the
+        pull request, but then a ticket that never gets as far as a pull request could be sent back
+        without end.
+      - **Another problem reported before the fix joins that round**, and the same one is refused until
+        a fix is reported, or a fix that failed would not count. Five rounds are allowed and a problem
+        left after the fifth parks, so a green fifth round lands.
       - **Set aside is a parked ticket with `dependsOn`**, not a state of its own. A blocker the owner
-        adds during the run counts the same way when it is one the run parked or held.
+        adds during the run counts the same way when it is one the run parked or held. Removing
+        one during the run does not save its dependent: dependents are set aside by the blockers read
+        at preflight, without another look at them.
       - **A merged ticket is `landed` at once**, and the next one waits until its release and deploys are
         reported good. `main` that is still running, or has no check yet, makes the next ticket wait.
-      - **A merge command denied while landing is a refused merge**, however it is reported. The ticket
-        goes back to `open`, and a halted run takes no more events, so nothing can offer the merge again.
+      - **A refused merge halts under whatever name it is reported.** A denied command that merges a
+        pull request is one at any stage. While a ticket is landing, so is any denied command that
+        speaks of merging, and a problem, park or hold that says a merge was refused: a false halt
+        costs a batch, and a missed one a second try. A refusal told without the word would be missed.
+        A halted run takes no more moves, only notes for the report, so nothing offers a merge again.
+      - **Notes for the report are taken at any time, about any ticket of the run**, since a ticket is
+        commented on after it is parked, and that can be denied too.
       - **The revert command names this run's last merge**, which need not be what turned `main` red.
         It is given on a red `main` and a failed release or deploy, never for two parks or a refused
         merge.
