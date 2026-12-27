@@ -248,7 +248,7 @@ test("the proving command fails when it runs, and the guard denies it as written
   assert.equal(evaluate({ tool: "Bash", input: { command }, cwd: null, session: "s" }, defaultContext()).decision, "deny");
 });
 
-test("the guard's denial gives the options plan and start take from it", () => {
+test("the guard's denial gives the options plan, start and resume take from it", () => {
   withClone(({ clone }) => {
     const denial = (mode) =>
       evaluate({ tool: "Bash", input: { command: "node .agents/skills/deliver/deliver.mjs prove-guard" }, cwd: null, session: "runner", mode }, guardIn(clone)).reason;
@@ -256,12 +256,12 @@ test("the guard's denial gives the options plan and start take from it", () => {
     assert.deepEqual(options, ["--session", "runner", "--permission-mode", "auto", "--guarded", clone.replaceAll("\\", "/")]);
     const argv = ["plan", "5", "--repo", REPO, "--harness", "claude", ...options];
     assert.equal(runCommand(argv, { cwd: clone, now, graphql: fakeGitHub({ issues: [issue(5)] }) }).ready, true);
-    assert.match(denial(null), /--permission-mode unknown/);
+    assert.match(denial(null), /plan, start and resume take: .*--permission-mode unknown/);
   });
 });
 
 test("bad arguments are refused", () => {
-  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, grant, report, end, status, prove-guard/);
+  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, resume, next, event, grant, report, end, status, prove-guard/);
   withClone(({ clone, git, run }) => {
     assert.throws(() => run("start", "5", "--session"), /--session/);
     assert.throws(() => run("status", "--sesion", "x"), /--sesion/);
