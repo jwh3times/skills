@@ -1139,9 +1139,10 @@ per-project install and the shared scripts are recorded under Architecture.
       the run's own PR and the ticket settles the answer. **Hold**, when the PR touches a path the
       repository reserves. **Park**, for a product decision, a step only the user can take, or a fix
       that failed twice; its dependents are set aside with it. **Halt**, on a red `main`, a failed
-      release or deploy, two parks in a row, each for its own reason, or a refused merge. A halt notifies the user where
-      the harness can and, for a red `main` or a failed release or deploy, gives the revert command.
-      It never reverts, because a revert deploys again and does not undo a migration.
+      release or deploy, two parks in a row, each for its own reason, or a refused merge. A halt
+      notifies the user where the harness can and, for a red `main` or a failed release or deploy,
+      gives the revert command. It never reverts, because a revert deploys again and does not undo a
+      migration.
     - **Merges that deploy are allowed; listed paths are held.** Five consumers migrate a production
       database on merge (apexracers, magic-agenda, Nearcited, PressGolf, TirelessInvest), two of them
       with no workflow that shows it. Each repository lists its held paths, migrations first, and
@@ -1149,8 +1150,8 @@ per-project install and the shared scripts are recorded under Architecture.
       a migration's. causet stays out: its owner approves every landing.
     - **Interrupted runs** continue only on `/deliver resume`, typed by the user on the machine that
       started them, after the tickets and PRs are read again. Ticket edits and comments count only
-      from the owner's account, read when that ticket starts; the repositories are public, so
-      anyone else's text is reported and never followed.
+      from the owner's account, read when that ticket starts and again before each fix; the
+      repositories are public, so anyone else's text is reported and never followed.
     - **Unchanged:** no `--admin`, no force-push, no migration or deploy run by hand, no Dependabot
       PR, no ruleset change.
     - **The guard asks only when something could be lost.** Transcripts from 2026-11-24 to
@@ -1167,15 +1168,16 @@ per-project install and the shared scripts are recorded under Architecture.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
       the owning session's id, the start time, the repository, the `main` commit planned from, the
       tickets in order and where each stands, the ones left out, the specs they came from, every event
-      reported, the parks in a row, the maintainer's answers, and both held-path lists with what was
-      lifted (skills#265, skills#266), so a change to the lists that lands during the run does not reach
-      it. Of the owner's text it holds only the title: the rest is read again when the ticket
-      starts, and anyone else's text found then is kept, clipped, for the report (skills#266). The guard finds and reads the record from files, with no git call, and
-      only when it is about to ask. The two scripts install apart, so each names the path, and
-      `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
-      a record it cannot read, in every session, and for a call that names no session. Ending another
-      session's run, or clearing an unreadable record, takes `end --force`, on the user's word. The
-      folder has no `SKILL.md` until skills#269, so nothing installs it.
+      reported, the parks in a row, why the run halted if it did, the maintainer's answers, and both
+      held-path lists with what was lifted (skills#265, skills#266), so a change to the lists that
+      lands during the run does not reach it. Of the owner's text it holds only the title: the rest
+      is read again when the ticket starts and before each fix, and anyone else's text found then is
+      kept, clipped, for the report (skills#266). The guard finds and reads the record from files,
+      with no git call, and only when it is about to ask. The two scripts install apart, so each
+      names the path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard
+      denies: for a record it cannot read, in every session, and for a call that names no session.
+      Ending another session's run, or clearing an unreadable record, takes `end --force`, on the
+      user's word. The folder has no `SKILL.md` until skills#269, so nothing installs it.
     - **Preflight** (built 2026-12-26, skills#265) is `deliver.mjs plan`, which changes nothing, and
       `start`, which makes the same checks again and records the run. Settled while building it:
       - **`plan` returns every refusal at once**, each with how to clear it, and every question it can
@@ -1215,7 +1217,8 @@ per-project install and the shared scripts are recorded under Architecture.
     - **Outcomes** (built 2026-12-27, skills#266): the agent reports what happened with
       `deliver.mjs event`, one event at a time, and the answer is the next action, so no limit
       depends on an agent counting. The events and actions are listed at the top of the script. A
-      move the rules don't allow is refused and changes nothing. Settled while building it:
+      move the rules don't allow is refused and changes nothing. `next` gives the next action again,
+      and `report` the facts for the final report, as `end` does. Settled while building it:
       - **GitHub's word, not the agent's.** `started` reads `main` and the ticket again, `opened` checks
         that the pull request is open, from this repository, to `main` and for that ticket, and
         `merged` takes the merge commit from GitHub. The rest is the agent's report.
@@ -1234,16 +1237,19 @@ per-project install and the shared scripts are recorded under Architecture.
         at preflight, without another look at them.
       - **A merged ticket is `landed` at once**, and the next one waits until its release and deploys are
         reported good. `main` that is still running, or has no check yet, makes the next ticket wait.
-      - **A refused merge halts under whatever name it is reported.** A denied command that merges a
-        pull request is one at any stage. While a ticket is landing, so is any denied command that
-        speaks of merging, and a problem, park or hold that says a merge was refused: a false halt
-        costs a batch, and a missed one a second try. A refusal told without the word would be missed.
-        A halted run takes no more moves, only notes for the report, so nothing offers a merge again.
+      - **A refused merge halts under whatever name it is reported.** Every problem, park, hold and
+        denied command has to answer `--merge-refused yes|no`, and a yes halts the run. The first
+        versions looked for a refusal in the report's words. They missed "auto mode blocked the
+        merge", and halted over a denied `git merge origin/main`, so on 2026-12-27 the maintainer
+        chose the question instead. A denied command that merges a pull request halts whatever the
+        answer. GitHub declining a merge, over a conflict for instance, is a problem to fix and not a
+        refusal. A halted run takes no more moves, only notes for the report, so nothing offers a
+        merge again.
       - **Notes for the report are taken at any time, about any ticket of the run**, since a ticket is
         commented on after it is parked, and that can be denied too.
       - **The revert command names this run's last merge**, which need not be what turned `main` red.
-        It is given on a red `main` and a failed release or deploy, never for two parks or a refused
-        merge.
+        It is given on a red `main`, if the run has merged anything, and on a failed release or
+        deploy, never for two parks or a refused merge.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
       checkout the guard protects, as the options `plan` and `start` take. A run started from a
