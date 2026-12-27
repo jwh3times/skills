@@ -1125,6 +1125,9 @@ function interrupted(stage, fn, { issues = [issue(4), issue(5, { blockedBy: [4] 
 // The pull request as the run opened it, there although its opening was never reported.
 const opening = (world, options = {}) => world.pulls.push(pull(40, { headRefName: "feat/4-widget", ...options }));
 const MERGED = { state: "MERGED", mergeCommit: { oid: sha(4), parents: { totalCount: 2 } } };
+// The owner merges a ticket's pull request.
+const mergeFor = (world, number, mergedAt = null) =>
+  Object.assign(world.pulls.find((entry) => entry.number === prOf(number)), { state: "MERGED", mergedAt, mergeCommit: { oid: sha(number), parents: { totalCount: 2 } } });
 
 test("the session that resumes a run owns it, and the one before no longer does", () => {
   interrupted("implementing", ({ clone, run, resume, record }) => {
@@ -1203,12 +1206,16 @@ test("a pull request at a commit the run did not make parks its ticket", () => {
 });
 
 test("a pull request at a commit the run made has its checks looked at again, whatever was reported before", () => {
-  interrupted("open", ({ push, resume, git }) => {
+  interrupted("implementing", ({ world, event, commitOn, push, resume, git }) => {
+    const opened = commitOn("feat/4-widget");
+    opening(world, { headRefOid: opened });
+    event("opened", 4, "--pr", 40);
+    assert.deepEqual(resume("runner").notes, []);
     // The owner pushes as the same account, so a commit nobody reported is told.
     const pushed = push();
     const { notes } = resume();
     assert.equal(notes.length, 1);
-    assert.match(notes[0], new RegExp(`#40 is at ${pushed}, and this run last reported ${headOf(40)}`));
+    assert.match(notes[0], new RegExp(`#40 is at ${pushed}, and this run last reported ${opened}`));
     git("commit", "-q", "--allow-empty", "-m", "not pushed yet");
     const resumed = resume();
     assert.deepEqual(step(resumed), ["check", 4]);
@@ -1242,9 +1249,24 @@ test("a pull request at a commit the run made has its checks looked at again, wh
     assert.deepEqual(step(resume("third")), ["check", 4]);
     assert.deepEqual(step(run("event", "green", "--session", "third", "--ticket", 4, "--head", pushed)), ["land", 4]);
   });
+  // Green at the commit that is on the branch here, and nothing happened since.
+  interrupted("open", ({ push, event, resume }) => {
+    event("green", 4, "--head", push());
+    const resumed = resume();
+    assert.deepEqual([step(resumed), resumed.notes], [["check", 4], []]);
+  });
+  // Someone else's push before the opening was reported is not taken for the run's.
+  interrupted("implementing", ({ world, event, commitOn, resume, ticketOf }) => {
+    commitOn("feat/4-widget");
+    opening(world);
+    event("opened", 4, "--pr", 40);
+    resume();
+    assert.deepEqual([ticketOf(4).state, ticketOf(4).why], ["parked", "pull-changed"]);
+  });
   interrupted("fixing", ({ push, resume }) => {
     push();
-    const { next } = resume();
+    const { next, notes } = resume();
+    assert.deepEqual(notes, [], "with no commit reported there is none to compare with");
     assert.deepEqual([next.action, next.problems, next.pr, next.branch], ["fix", ["types"], 40, "feat/4-widget"]);
   });
 });
@@ -1460,6 +1482,8 @@ test("a ticket under way is set aside when the owner made it wait for one the ru
     world.issues[1].blockedBy.nodes.push({ number: 4, repository: { nameWithOwner: REPO } });
     const resumed = resume();
     assert.deepEqual([step(resumed), ticketOf(6).why, ticketOf(6).dependsOn], [["finish", undefined], "set-aside", 4]);
+    assert.deepEqual(resumed.changes, ["#6 is set aside: it depends on #4, which is parked"]);
+    assert.deepEqual(resume().changes, [], "nothing more happened");
     assert.deepEqual(run("report").setAside.map((entry) => [entry.number, entry.problems]), [[6, ["types"]], [7, undefined]]);
   }, { issues: [issue(4), issue(6), issue(7, { blockedBy: [6] })] });
 });
@@ -1500,13 +1524,156 @@ test("a held or parked ticket whose pull request was merged while the run was do
     assert.deepEqual([resume().changes.length, ticketOf(5).dependsOn], [1, 6]);
   }, { issues: [issue(4), issue(6), issue(5, { blockedBy: [4, 6] })] });
   // Two merges to watch: the one that fails is named, not the last.
-  interrupted("waiting", ({ world, hold, upTo, resume, event }) => {
+  for (const failed of ["release-failed", "deploy-failed"]) {
+    interrupted("waiting", ({ world, hold, upTo, resume, event }) => {
+      hold(4);
+      upTo("opened", 6);
+      for (const number of [4, 6]) mergeFor(world, number);
+      assert.deepEqual(step(resume("runner")), ["watch", 4]);
+      assert.equal(event(failed, 4, "--text", "x").next.lastMerge.ticket, 4);
+    }, { issues: [issue(4), issue(6)] });
+  }
+  // One parked for the owner to decide is not started again by a merge.
+  interrupted("waiting", ({ world, hold, park, resume, ticketOf }) => {
+    hold(4);
+    park(6);
+    mergeFor(world, 4);
+    resume();
+    assert.deepEqual([ticketOf(6).state, ticketOf(6).why], ["parked", "decision"]);
+  }, { issues: [issue(4), issue(6)] });
+});
+
+test("a merge is watched before any other ticket goes on, wherever it is on the list", () => {
+  interrupted("waiting", ({ world, hold, resume, event, ticketOf }) => {
+    hold(4);
+    hold(6);
+    mergeFor(world, 4);
+    resume("runner");
+    event("settled", 4);
+    event("started", 5);
+    mergeFor(world, 6);
+    assert.deepEqual(step(resume("runner")), ["watch", 6]);
+    assert.equal(ticketOf(5).state, "implementing");
+    assert.throws(() => event("opened", 5, "--pr", 50), /the run is at #6/);
+    assert.deepEqual(step(event("settled", 6)), ["implement", 5]);
+  }, { issues: [issue(4), issue(5, { blockedBy: [4] }), issue(6), issue(7)] });
+});
+
+test("a red main names the merge that came last, wherever its ticket is on the list", () => {
+  for (const [mergedAt, last] of [["2026-12-27T08:30:00Z", 4], ["2026-12-27T07:30:00Z", 6]]) {
+    interrupted("waiting", ({ world, hold, upTo, steps, resume, event }) => {
+      hold(4);
+      upTo("green", 6);
+      world.pulls.at(-1).mergedAt = "2026-12-27T08:00:00Z";
+      steps.merged(6);
+      event("settled", 6);
+      mergeFor(world, 4, mergedAt);
+      resume("runner");
+      const { lastMerge } = event("main-red", null, "--text", "x").next;
+      assert.deepEqual([lastMerge.ticket, lastMerge.revert], [last, `git revert -m 1 ${sha(last)}`]);
+    }, { issues: [issue(4), issue(6), issue(7)] });
+  }
+});
+
+// Ticket 6 under way, made to wait for the held ticket 4 while the run was down.
+const waitForHeld = ({ world }) => world.issues.find((entry) => entry.number === 6).blockedBy.nodes.push({ number: 4, repository: { nameWithOwner: REPO } });
+
+test("a ticket set aside while under way goes on from its branch when it is freed, with nothing left to report", () => {
+  interrupted("waiting", ({ world, hold, event, commitOn, git, steps, resume, run, ticketOf }) => {
+    hold(4);
+    event("started", 6);
+    event("problem", 6, "--problem", "types");
+    commitOn("feat/6-widget");
+    git("switch", "-q", "main");
+    waitForHeld({ world });
+    resume("runner");
+    assert.equal(ticketOf(6).why, "set-aside");
+    mergeFor(world, 4);
+    assert.deepEqual(resume("runner").changes, ["#4 has landed: pull request #40 was merged", "#6 is no longer set aside"]);
+    event("settled", 4);
+    const { next } = event("started", 6);
+    assert.deepEqual([next.action, next.branch], ["implement", "feat/6-widget"]);
+    assert.equal(resume("runner").next.branch, "feat/6-widget");
+    for (const name of ["opened", "green", "merged", "settled"]) steps[name](6);
+    assert.deepEqual(run("report").landed.map((entry) => [entry.number, entry.problems]), [[4, undefined], [6, undefined]]);
+  }, { issues: [issue(4), issue(6)] });
+});
+
+test("a ticket set aside with its pull request open is left for the user, and said to be", () => {
+  interrupted("waiting", ({ world, hold, event, commitOn, resume, run, ticketOf }) => {
+    hold(4);
+    event("started", 6);
+    world.pulls.push(pull(60, { headRefName: "feat/6-widget", headRefOid: commitOn("feat/6-widget") }));
+    event("opened", 6, "--pr", 60);
+    world.pulls.at(-1).headRefOid = commitOn("feat/6-widget");
+    waitForHeld({ world });
+    const aside = resume("runner");
+    // It does not go on, so nothing is said of what to do with its commits.
+    assert.deepEqual([ticketOf(6).why, aside.notes], ["set-aside", []]);
+    mergeFor(world, 4);
+    const reason = "it was set aside for #4, which has landed since. Its pull request #60 is left for the user";
+    assert.deepEqual(resume("runner").changes, ["#4 has landed: pull request #40 was merged", `#6 stays set aside: ${reason}`]);
+    assert.deepEqual([ticketOf(6).state, ticketOf(7).dependsOn], ["parked", 6]);
+    assert.equal(run("report").setAside[0].reason, reason);
+    assert.deepEqual(resume("runner").changes, []);
+  }, { issues: [issue(4), issue(6), issue(7, { blockedBy: [6] })] });
+});
+
+test("a ticket is said to be free only when it is", () => {
+  interrupted("waiting", ({ world, hold, upTo, resume, ticketOf }) => {
     hold(4);
     upTo("opened", 6);
-    for (const [at, number] of [[0, 4], [1, 6]]) Object.assign(world.pulls[at], { ...MERGED, mergeCommit: { oid: sha(number), parents: { totalCount: 2 } } });
-    assert.deepEqual(step(resume("runner")), ["watch", 4]);
-    assert.equal(event("deploy-failed", 4, "--text", "x").next.lastMerge.ticket, 4);
-  }, { issues: [issue(4), issue(6)] });
+    mergeFor(world, 4);
+    world.pulls.at(-1).state = "CLOSED";
+    assert.deepEqual(resume().changes, ["#4 has landed: pull request #40 was merged", "#6 is parked: pull request #60 was closed without being merged"]);
+    assert.equal(ticketOf(7).dependsOn, 6);
+  }, { issues: [issue(4), issue(6), issue(7, { blockedBy: [4, 6] })] });
+  // What the owner made it wait for is remembered, though it was not on the list when the run began.
+  interrupted("waiting", ({ world, hold, event, resume, ticketOf }) => {
+    hold(4);
+    hold(8);
+    event("started", 6);
+    waitForHeld({ world });
+    resume("runner");
+    mergeFor(world, 8);
+    assert.deepEqual(resume("runner").changes, ["#8 has landed: pull request #80 was merged"]);
+    assert.deepEqual([ticketOf(6).why, ticketOf(6).dependsOn], ["set-aside", 4]);
+  }, { issues: [issue(4), issue(8), issue(6)] });
+});
+
+test("a held pull request that was closed, or merged somewhere else, is not held any more", () => {
+  for (const [options, wanted] of [
+    [{ state: "CLOSED" }, "pull request #40 was closed without being merged"],
+    [{ ...MERGED, baseRefName: "next" }, "pull request #40 was merged into next, not main"],
+  ]) {
+    interrupted("waiting", ({ world, hold, park, resume, run, ticketOf }) => {
+      hold(4);
+      Object.assign(world.pulls[0], options);
+      assert.deepEqual(resume("runner").changes, [`#4 is parked: ${wanted}`]);
+      assert.deepEqual([run("report").held, ticketOf(4).why, ticketOf(5).reason], [[], "pull-changed", "it depends on #4, which is parked"]);
+      assert.deepEqual(resume("runner").changes, []);
+      assert.deepEqual(step(park(6)), ["start", 7], "the run did not park it, so it does not count");
+    }, { issues: [issue(4), issue(5, { blockedBy: [4] }), issue(6), issue(7)] });
+  }
+});
+
+test("the merge of a pull request the run had left behind does not come between two parks", () => {
+  interrupted("waiting", ({ world, hold, park, event, resume }) => {
+    hold(4);
+    park(6);
+    mergeFor(world, 4);
+    resume("runner");
+    event("settled", 4);
+    assert.equal(park(7).next.why, "two-parks");
+  }, { issues: [issue(4), issue(6), issue(7)] });
+  // One that was parked itself is no park any more.
+  interrupted("open", ({ world, park, event, resume }) => {
+    event("park", 4, "--why", "decision", "--text", "x");
+    mergeFor(world, 4);
+    resume("runner");
+    event("settled", 4);
+    assert.equal(step(park(6))[0], "start");
+  }, { issues: [issue(4), issue(6), issue(7)] });
 });
 
 test("two parks in a row halt a run that is being resumed too, and a landing between them resets the count", () => {

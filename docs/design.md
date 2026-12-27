@@ -1139,8 +1139,9 @@ per-project install and the shared scripts are recorded under Architecture.
     - **Every "stop and ask" becomes one of four outcomes.** Fix and record, when the problem is in
       the run's own PR and the ticket settles the answer. **Hold**, when the PR changes a path the
       repository reserves or one of the run's own limits, or the merging guide leaves it to the user.
-      **Park**, for a product decision, a step only the user can take, or a fix that failed twice;
-      its dependents are set aside with it. **Halt**, on a red `main`, a failed release or deploy,
+      **Park**, for a product decision, a step only the user can take, or a fix that failed twice.
+      The dependents of a held or parked ticket are set aside with it, which does not count as a
+      park. **Halt**, on a red `main`, a failed release or deploy,
       two parks in a row, each for its own reason, or a refused merge. A halt
       notifies the user where the harness can and, for a red `main` or a failed release or deploy,
       gives the revert command. It never reverts, because a revert deploys again and does not undo a
@@ -1229,7 +1230,8 @@ per-project install and the shared scripts are recorded under Architecture.
         that the pull request is open, from this repository, to `main` and for that ticket, and
         `merged` takes the merge commit from GitHub. Since skills#267 `opened` also checks that it is
         the run's own, `green` that its head is the one reported, and `held` which held paths it
-        changes. The rest is the agent's report.
+        changes. Since skills#268 `merged` refuses one merged into another branch than `main`. The
+        rest is the agent's report.
       - **A problem is what its name says**, since a script can't tell whether two red checks are one
         problem. The names already fixed come back with each action, to be used again, and the limit
         of five rounds catches one that is renamed.
@@ -1256,8 +1258,10 @@ per-project install and the shared scripts are recorded under Architecture.
       - **Notes for the report are taken at any time, about any ticket of the run**, since a ticket is
         commented on after it is parked, and that can be denied too.
       - **The revert command names this run's last merge**, which need not be what turned `main` red.
-        It is given on a red `main`, if the run has merged anything, and on a failed release or
-        deploy, never for two parks or a refused merge.
+        "Last" goes by the time GitHub gives, since a held pull request can be merged later than
+        those after it on the list. It is given on a red `main`, if the run has merged anything, and
+        on a failed release or deploy, never for two parks or a refused merge. For a failed release or deploy it names the
+        merge being watched, which after a resume need not be the last on the list (skills#268).
     - **The grant and holds** (built 2026-12-27, skills#267): `deliver.mjs grant` answers `land` for
       one pull request at one full sha, and changes nothing. It says granted or held; anything the
       grant does not cover, and any failure, is an error, so nothing can pass for a yes. `land` asks
@@ -1294,8 +1298,9 @@ per-project install and the shared scripts are recorded under Architecture.
         could otherwise only be parked, with what depends on it set aside.
       - **The run keeps the helper it started with**, copied beside the record. The checkout is often on
         a ticket's branch, and a ticket that changes `deliver.mjs` would be judged by its own version
-        of it. Every command after `start` has to go through that copy, except `status`, which only
-        reads, and `end --force`, which only clears.
+        of it. Every command after `start` has to go through that copy, except `status` and
+        `report`, which only read, `end --force`, which only clears, and `prove-guard`, which a resume needs first and
+        the guard denies from either.
       - **The script does not stop a subagent's merge.** It carries the main session's id, so the
         script cannot tell the two apart. `land`'s text stops it, and Claude Code's permission
         classifier has refused such merges (Decision 12).
@@ -1321,8 +1326,12 @@ per-project install and the shared scripts are recorded under Architecture.
       - **A pull request that was ready to land has its checks waited for again.** They, or its
         comments, may have changed, so the old report of green no longer lets it merge.
       - **A held or parked ticket whose pull request was merged has landed.** Merging it is what a
-        hold waits for. Its release is watched before the next ticket starts, and the tickets set
-        aside with it wait to be started again.
+        hold waits for. Its release is watched before any other ticket goes on, the one under way
+        included, and the tickets set aside with it wait to be started again, from their branch if
+        they had one. One that already has a pull request is left for the maintainer: its branch may
+        be far behind, and another ticket under way. Such a merge does not come between two parks,
+        since the run landed nothing itself. A held ticket whose pull request was closed is parked,
+        which does not count towards two in a row either.
       - **A pull request opened but never reported is looked for** among those opened since the ticket
         started, so that no second one is opened, and one already merged is watched to the end. It counts
         only by its branch (`<type>/<n>-...`): the maintainer's own, saying `Part of #<n>`, would
@@ -1342,7 +1351,7 @@ per-project install and the shared scripts are recorded under Architecture.
         so a report still waiting on GitHub cannot take the run back.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
-      checkout the guard protects, as the options `plan` and `start` take. A run started from a
+      checkout the guard protects, as the options `plan`, `start` and `resume` take. A run started from a
       nested or other clone, whose record this guard would never read, is refused by that checkout.
       If it executes, no guard is on, and it fails saying so. Only the plain command is sure to be
       denied: behind a PowerShell assignment or `npx` it runs, and the run is refused, which is the
@@ -1351,10 +1360,10 @@ per-project install and the shared scripts are recorded under Architecture.
       own failure is denied then too, unless it fails before it can look for a run, when it asks.
       A repository's own hook gets the same answer from
       `guard.mjs --delivery-run <session id>` (`settings/guard.md`).
-      valleys-at-ashebrook-hoa's own production hook does the same, and stops asking about commands
-      that only read local files or issues, or run npm scripts it can work out. It still asks for
-      deploys, migrations, secrets and queries on the live database, and starts asking for exports
-      of it.
+      valleys-at-ashebrook-hoa's own production hook does not take that answer yet, so it would ask
+      during a run too. It no longer asks about commands that only read local files or issues, or
+      run npm scripts it can work out (valleys-at-ashebrook-hoa#910). It asks for deploys,
+      migrations, secrets, and queries on the live database or exports of it.
     - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
       call through, so the guard is to be installed there too (#264), and a run refuses to start
       until it has seen the guard deny something.
@@ -1445,7 +1454,10 @@ per-project install and the shared scripts are recorded under Architecture.
         stand-in for the model asked for fixed tool calls and hook trust was bypassed. Consumers
         carry `guard.test.mjs` but only `.mjs` files travel with it, so #264 moves the calls into
         the test or teaches the sync to carry the file.
-    - **Pilot: valleys-at-ashebrook-hoa**, once its hook is fixed. It holds migrations, its four UI
+    - **Pilot: valleys-at-ashebrook-hoa.** It waits for `/deliver` itself, for #256, since during a
+      run nobody else is watching for a force-push, and for an issue of its own there: its held
+      paths, its merging guide's sentence, and its production hook taking the guard's answer during
+      a run. It holds migrations, its four UI
       folders and the Worker's configuration; 22 of its last 46 PRs not from Dependabot touched UI
       or migrations. The first run is three small docs tickets, the second has code changes.
 
