@@ -23,9 +23,14 @@ repository reserves for them. A hold is not a failure.
 _Avoid_: Block, park
 
 **Park**:
-To set aside a ticket the **delivery run** cannot finish, along with the tickets that depend on it,
-and continue with the rest.
+To give up on a ticket the **delivery run** cannot finish, and continue with the rest. The tickets
+that depend on it are **set aside**.
 _Avoid_: Skip, block, hold
+
+**Set aside**:
+To leave a ticket unstarted because one it depends on was parked or held. It does not count as a
+**park**.
+_Avoid_: Park, skip, block
 
 **Halt**:
 To end a **delivery run** before its list is done, because continuing could make things worse.

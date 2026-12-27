@@ -59,7 +59,8 @@ test("a run is active from its start to its end", () => {
     assert.equal(started, true);
     assert.deepEqual([recorded.session, recorded.startedAt], ["runner", NOW]);
     assert.deepEqual(run("status"), { active: true, run: recorded, problem: null });
-    assert.deepEqual(run("end", "--session", "runner"), { ended: true, run: recorded });
+    const ended = run("end", "--session", "runner");
+    assert.deepEqual([ended.ended, ended.run, ended.report.neverStarted.length], [true, recorded, 1]);
     assert.deepEqual(run("status"), { active: false, run: null, problem: null });
     assert.equal(existsSync(record), false);
   });
@@ -124,7 +125,7 @@ test("a record that cannot be read counts as an active run, for the guard too, a
       assert.equal(deliveryRun(guardIn(clone), "anyone").active, true, name);
       assert.throws(() => start("runner"), /cannot be read.*end --force/, name);
       assert.throws(() => run("end", "--session", "runner"), /cannot be read.*end --force/, name);
-      assert.deepEqual(run("end", "--force"), { ended: true, run: null }, name);
+      assert.deepEqual(run("end", "--force"), { ended: true, run: null, report: null }, name);
       assert.equal(run("status").active, false, name);
       assert.equal(deliveryRun(guardIn(clone), "anyone").active, false, name);
     }
@@ -205,8 +206,7 @@ test("the guard's denial gives the options plan and start take from it", () => {
 });
 
 test("bad arguments are refused", () => {
-  assert.throws(() => runCommand([]), /plan, start, end, status, prove-guard/);
-  assert.throws(() => runCommand(["pause"]), /plan, start, end, status, prove-guard/);
+  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, report, end, status, prove-guard/);
   withClone(({ clone, git, run }) => {
     assert.throws(() => run("start", "5", "--session"), /--session/);
     assert.throws(() => run("status", "--sesion", "x"), /--sesion/);
