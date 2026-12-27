@@ -163,6 +163,49 @@ test("a run keeps the helper it started with, so that no ticket's branch can cha
   });
 });
 
+test("a start that is refused leaves the helper of the run that is active alone, even when both began at once", () => {
+  withClone(({ clone, run, start, record }) => {
+    const kept = path.join(path.dirname(record), "deliver.mjs");
+    const winner = () => {
+      start("winner");
+      writeFileSync(kept, "the winner's version");
+    };
+    const intact = () => assert.deepEqual([run("status").run.session, readFileSync(kept, "utf8")], ["winner", "the winner's version"]);
+    // The other start gets in once this one has made its checks, when it asks for the time.
+    let began = false;
+    const late = () => {
+      if (!began) {
+        began = true;
+        winner();
+      }
+      return now();
+    };
+    const argv = ["start", "5", ...ready(clone, "loser")];
+    assert.throws(() => runCommand(argv, { cwd: clone, now: late, graphql: fakeGitHub({ issues: [issue(5)] }) }), /already active.*winner/);
+    assert.equal(began, true);
+    intact();
+    for (const session of ["winner", "loser"]) assert.throws(() => start(session), /already active/);
+    intact();
+  });
+});
+
+test("a start that cannot keep its helper starts nothing", (t) => {
+  withClone(({ run, start, record }) => {
+    const full = t.mock.method(fs, "copyFileSync", () => {
+      throw new Error("no space left on device");
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => start("runner"), /no space left on device/);
+    } finally {
+      full.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([run("status").active, existsSync(path.dirname(record))], [false, false]);
+    assert.equal(start("runner").started, true);
+  });
+});
+
 test("the helper writes nothing but its own record and copy", () => {
   withClone(({ clone, run, start, plan, record }) => {
     assert.deepEqual([run("status").active, existsSync(path.dirname(record))], [false, false]);

@@ -731,9 +731,10 @@ per-project install and the shared scripts are recorded under Architecture.
       prerequisite (a hidden install order in every consumer), and leaving the procedure on
       `gh project` (two of its three writers without the script's protections).
     - **`/land` next.** The user's words name the PR; that covers catching it up, waiting and
-      merging, never `--admin`, and no run without a user. Fixed in the body: checks watched by
-      the head's full sha, never `--watch` alone; a blocked-but-green PR read in a fixed order (CI
-      never ran, a CodeQL alert or upload, behind); a red that the repository's guide does not name
+      merging, never `--admin`, and no run without a user, except under a delivery run's grant
+      (Decision 18). Fixed in the body: checks watched by the head's full sha, never `--watch`
+      alone; a blocked-but-green PR read in a fixed order (CI never ran, a CodeQL alert or upload,
+      behind); a red that the repository's guide does not name
       a known false red stops it; closing references read before the merge; a failed merge call
       checked before a retry; the tag run found by the merge's sha and the tag confirmed on the
       merge; the stamp commit waited for before the next catch-up; Done checked; the private
@@ -1115,10 +1116,10 @@ per-project install and the shared scripts are recorded under Architecture.
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
     the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
-    guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, and the grant, skills#267). The user
-    wants two ways of working: gating every phase, as today, and handing over a planned batch that lands
-    without them. The terms are in `GLOSSARY.md`. Two specs, the guard first, since it helps both
-    ways of working.
+    guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, and the grant,
+    skills#267). The user wants two ways of working: gating every phase, as today, and handing over a
+    planned batch that lands without them. The terms are in `GLOSSARY.md`. Two specs, the guard
+    first, since it helps both ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
       by starting it, `/deliver <spec or tickets>`, and ends with it. Rejected: a repository setting
       or a session mode, either of which stays on after it is forgotten.
@@ -1136,18 +1137,20 @@ per-project install and the shared scripts are recorded under Architecture.
       `test-prover`, every check green, and every review comment, Copilot's included, fixed or
       answered with a reason. An open disagreement about correctness or security parks the ticket.
     - **Every "stop and ask" becomes one of four outcomes.** Fix and record, when the problem is in
-      the run's own PR and the ticket settles the answer. **Hold**, when the PR touches a path the
-      repository reserves. **Park**, for a product decision, a step only the user can take, or a fix
-      that failed twice; its dependents are set aside with it. **Halt**, on a red `main`, a failed
-      release or deploy, two parks in a row, each for its own reason, or a refused merge. A halt
+      the run's own PR and the ticket settles the answer. **Hold**, when the PR changes a path the
+      repository reserves or one of the run's own limits, or the merging guide leaves it to the user.
+      **Park**, for a product decision, a step only the user can take, or a fix that failed twice;
+      its dependents are set aside with it. **Halt**, on a red `main`, a failed release or deploy,
+      two parks in a row, each for its own reason, or a refused merge. A halt
       notifies the user where the harness can and, for a red `main` or a failed release or deploy,
       gives the revert command. It never reverts, because a revert deploys again and does not undo a
       migration.
-    - **Merges that deploy are allowed; listed paths are held**, and so are the run's own limits. Five consumers migrate a production
-      database on merge (apexracers, magic-agenda, Nearcited, PressGolf, TirelessInvest), two of them
-      with no workflow that shows it. Each repository lists its held paths, migrations first, and
-      one with no list cannot start a run. The user can lift a hold for one run at preflight, never
-      a migration's. causet stays out: its owner approves every landing.
+    - **Merges that deploy are allowed; listed paths are held**, and so are the run's own limits. Five
+      consumers migrate a production database on merge (apexracers, magic-agenda, Nearcited,
+      PressGolf, TirelessInvest), two of them with no workflow that shows it. Each repository lists
+      its held paths, migrations first, and one with no list cannot start a run. The user can lift a
+      hold for one run at preflight, never a migration's or one on the run's own limits. causet stays
+      out: its owner approves every landing.
     - **Interrupted runs** continue only on `/deliver resume`, typed by the user on the machine that
       started them, after the tickets and PRs are read again. Ticket edits and comments count only
       from the owner's account, read when that ticket starts and again before each fix; the
@@ -1170,10 +1173,12 @@ per-project install and the shared scripts are recorded under Architecture.
       tickets in order and where each stands, the ones left out, the specs they came from, every event
       reported, the parks in a row, why the run halted if it did, the maintainer's answers, both
       held-path lists with what was lifted (skills#265, skills#266) and the run's own limits
-      (skills#267), so a change to any of them that lands during the run does not reach it. Of the owner's text it holds only the title: the rest
-      is read again when the ticket starts and before each fix, and anyone else's text found then is
-      kept, clipped, for the report (skills#266). The guard finds and reads the record from files,
-      with no git call, and only when it is about to ask. The two scripts install apart, so each
+      (skills#267), so a change to any of them that lands during the run does not reach it. Of the
+      owner's text it holds only the title: the rest is read again when the ticket starts and before
+      each fix, and anyone else's text found then is kept, clipped, for the report (skills#266). A
+      copy of the script sits beside the record, for the run to use (skills#267, below). The guard
+      finds and reads the record from files, with no git call, and only when it is about to ask. The
+      two scripts install apart, so each
       names the path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard
       denies: for a record it cannot read, in every session, and for a call that names no session.
       Ending another session's run, or clearing an unreadable record, takes `end --force`, on the
@@ -1221,7 +1226,9 @@ per-project install and the shared scripts are recorded under Architecture.
       and `report` the facts for the final report, as `end` does. Settled while building it:
       - **GitHub's word, not the agent's.** `started` reads `main` and the ticket again, `opened` checks
         that the pull request is open, from this repository, to `main` and for that ticket, and
-        `merged` takes the merge commit from GitHub. The rest is the agent's report.
+        `merged` takes the merge commit from GitHub. Since skills#267 `opened` also checks that it is
+        the run's own, `green` that its head is the one reported, and `held` which held paths it
+        changes. The rest is the agent's report.
       - **A problem is what its name says**, since a script can't tell whether two red checks are one
         problem. The names already fixed come back with each action, to be used again, and the limit
         of five rounds catches one that is renamed.
@@ -1258,7 +1265,11 @@ per-project install and the shared scripts are recorded under Architecture.
       Settled while building it:
       - **The files come from REST**, since GraphQL gives a renamed file only its new path. GitHub lists
         at most 3000; a pull request whose count does not match is held. The files are read before the
-        head, so a head that still matches is the one they belong to.
+        head, so a push while they are read is noticed. A list that lags behind the head, with as many
+        files as the new one, would not be.
+      - **A path is held as a file and as a folder**, since a link or a submodule in a held folder's
+        place is one path with no slash after it. For the run's own limits that covers `.agents`,
+        `.claude`, `.codex` and `skills` too, which would bring their own hooks or skills.
       - **A run's own limits go beyond the four kinds #260 names** (the delivery settings, the guard,
         its settings, and the files that register hooks). `deliver` and `land` apply the limits, and
         the merging guide narrows the grant, so a run could loosen itself through any of them. They are
@@ -1270,19 +1281,22 @@ per-project install and the shared scripts are recorded under Architecture.
       - **`held` works out its reason from the files**, as `merged` takes its commit from GitHub. The agent
         gives one only when the merging guide leaves a pull request to the user.
       - **A pull request counts as the run's own** when the account the run works as opened it, for a
-        ticket on the list, and it was not among those open when the run started that ticket. That is
-        checked again for each grant, since its base, body and state can change. It leaves out
-        Dependabot without naming it. The same account opening one for that ticket in another session
+        ticket on the list, after the run started that ticket: its number is higher than any there was
+        then, so an old one reopened since is refused too. That is checked again for each grant,
+        since its base, body and state can change. It leaves out Dependabot without naming it. The same account opening one for that ticket in another session
         cannot be told apart.
       - **Only the head last reported green is granted.** `green` takes the sha whose checks passed and
         confirms it with GitHub, and `land` reports a head its own catch-up made in the same way. So a
-        commit someone else pushes in between is refused, where before any head GitHub had at that
-        moment would have passed.
+        commit someone else pushes in between is refused; comparing only with GitHub's head at that
+        moment would have let it through. Which head is green stays the agent's word.
+      - **`merged` is taken while the checks run**, for a pull request someone else merged by then. It
+        could otherwise only be parked, with what depends on it set aside.
       - **The run keeps the helper it started with**, copied beside the record. The checkout is often on
         a ticket's branch, and a ticket that changes `deliver.mjs` would be judged by its own version
-        of it. skills#269 has to use that copy for every command after `start`.
-      - **A subagent's merge is stopped by `land`'s text alone.** It carries the main session's id, so
-        the script cannot tell the two apart.
+        of it. Every command after `start` has to go through that copy.
+      - **The script does not stop a subagent's merge.** It carries the main session's id, so the
+        script cannot tell the two apart. `land`'s text stops it, and Claude Code's permission
+        classifier has refused such merges (Decision 12).
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
       checkout the guard protects, as the options `plan` and `start` take. A run started from a

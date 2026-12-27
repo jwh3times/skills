@@ -32,14 +32,17 @@ anywhere. A malformed bullet or regex refuses the run and is quoted, as is an in
 indented line that starts with a pattern and its dash, either of which could otherwise pass for the
 end of the reason above it.
 
-A pull request is held for any file it really changes, a renamed file's old path included, and when
-GitHub does not list all of its files (it stops at 3000). A ticket's text only forecasts it.
+What decides is the files a pull request really changes, a renamed file's old path included; a
+ticket's text only forecasts a hold. A link or a submodule put in a held folder's place counts as
+changing that folder. A pull request whose files GitHub does not list in full (it
+stops at 3000) is held too.
 
 **A run's own limits are held in every repository**, whatever the lists say, and are never lifted:
 this file; `scripts/guard.mjs` and `docs/agents/guard.md`; the files that register hooks
 (`.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`, `.codex/config.toml`);
-the installed `deliver` and `land` skills; and `docs/agents/merging.md`, with the `Guide` when that is
-another file. They need no entry here.
+the `deliver` and `land` skills, in any `skills/` folder; and `docs/agents/merging.md`, with the
+`Guide` when that is another file. So is a link or a submodule named `.agents`, `.claude`, `.codex` or
+`skills`. They need no entry here.
 
 A run reads both lists once, from `main`, when it starts. A change to them that lands during the run,
 the run's own merges included, counts from the next one.

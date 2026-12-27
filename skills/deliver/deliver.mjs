@@ -58,6 +58,7 @@
 //   finish     nothing is left to do
 // These can come at other times too:
 //   problem    from `implement` to `land`, for something this run can fix
+//   merged     also while the checks run, when someone else merged it
 //   green      again while landing, once the checks have passed on a head this run itself made since,
 //              by catching up with `main` for instance. Never for a commit someone else pushed
 //   park       before the merge, with `--why <why> --text <reason>`, for what only the maintainer can
@@ -82,8 +83,8 @@
 //
 // `grant` says whether the run may merge a pull request at the full sha about to be merged, and changes
 // nothing. `granted` is true, or false for one that is held: `holds` gives each held path it changes,
-// by the files it really changes and a renamed one's old path too, and `text` says so in a line. One
-// whose files GitHub does not list in full is held as well, with `pattern` null. Everything else is an
+// by the files it really changes, a renamed one's old path and a link in a folder's place included, and
+// `text` says so in a line. One whose files GitHub does not list in full is held as well, with `pattern` null. Everything else is an
 // error, and no error allows a merge: a pull request this run did not open for a ticket on its list, one
 // that is not ready to land, a head other than the one last reported green, a run that has ended or
 // halted, a call to GitHub that failed. A held path lets nothing through unless the user lifted it. The
@@ -96,8 +97,8 @@
 // clone has at most one run and the record is never committed. `start` puts a copy of this script beside
 // it, and says where in `helper`. Use that copy for the rest of the run: the one in the checkout may be
 // on the branch of a ticket that changes it, which would then judge itself. This script writes only
-// those two files, and `run.json.new` for a moment, to replace the record whole. `scripts/guard.mjs` also names that
-// path and reads `session` from it: change both.
+// those two files, and `run.json.new` for a moment, to replace the record whole. `scripts/guard.mjs`
+// also names the record's path and reads `session` from it: change both.
 // Every command prints one JSON object, and exits 1 with `{ "error": ... }` on failure.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -279,6 +280,12 @@ const PULLS_QUERY = `query Pulls($owner: String!, $name: String!, $after: String
   }
 }`;
 
+const NEWEST_PULL_QUERY = `query Newest($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number } }
+  }
+}`;
+
 const PULL_QUERY = `query Pull($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) { defaultBranchRef { name } pullRequest(number: $number) {
@@ -394,6 +401,10 @@ function heldRegex(pattern, heading) {
   }
 }
 
+// Whether a pattern holds a path, or everything in it: a link or a submodule in a held folder's place is
+// one path, without the folder's last slash.
+const holdsPath = (regex, name) => regex.test(name) || regex.test(`${name}/`);
+
 // What a run may never change by itself, in any repository: the files that set its limits, apply them,
 // or could switch them off. An agent's or a skill's own file can register hooks too, but only more of
 // them, and none can overrule the guard: a denial wins.
@@ -405,6 +416,10 @@ const OWN_LIMITS = [
   ["(?:^|/)skills/(?:deliver|land)/", "it applies a run's limits"],
   ["^docs/agents/merging\\.md$", MERGE_RULES],
 ];
+
+// Where a link or a submodule would bring hooks or skills with it. Left out of the forecast: a ticket
+// that names one of these folders rarely replaces it.
+const LINKS = { pattern: "(?:^|/)(?:\\.(?:agents|claude|codex)|skills)$", reason: "a link there brings its own hooks or skills" };
 
 // Those limits, with the merging guide when the repository keeps it in another file.
 function ownLimits(guide) {
@@ -447,8 +462,7 @@ function forecastHolds(text, held, limits) {
   const likely = [];
   for (const { pattern, reason, liftable, onlyNamed = false } of lists) {
     const regex = heldRegex(pattern, "Held paths");
-    // A folder may be named without its last slash.
-    const named = paths.find((name) => regex.test(name) || regex.test(`${name}/`));
+    const named = paths.find((name) => holdsPath(regex, name));
     const mentioned = onlyNamed ? undefined : lastWords(pattern).flatMap((word) => [word, word.replace(/s$/, ""), `${word}s`]).find((form) => words.has(form));
     if (named) likely.push({ pattern, reason, liftable, because: `it names ${named}` });
     else if (mentioned) likely.push({ pattern, reason, liftable, because: `it mentions "${mentioned}"` });
@@ -1234,19 +1248,25 @@ function start(record, args, context) {
     held: {
       unlessLifted: planned.held.unlessLifted.map((entry) => ({ ...entry, lifted: lifted(entry.pattern) && !always.has(entry.pattern) })),
       always: planned.held.always,
-      ownLimits: ownLimits(planned.mergingGuide),
+      ownLimits: [...ownLimits(planned.mergingGuide), LINKS],
     },
   };
   const helper = path.join(path.dirname(record), "deliver.mjs");
   try {
     mkdirSync(path.dirname(record), { recursive: true });
-    copyFileSync(fileURLToPath(import.meta.url), helper);
     // `wx` fails when the file exists, so two sessions starting at once cannot both succeed.
     writeFileSync(record, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
   } catch (error) {
     const other = readRun(record);
     if (!other.active) throw error;
     throw new DeliverError(alreadyActive(other), { cause: error });
+  }
+  // Only now is the folder this run's own: before, the copy could replace that of a run that got in first.
+  try {
+    copyFileSync(fileURLToPath(import.meta.url), helper);
+  } catch (error) {
+    rmSync(path.dirname(record), { recursive: true });
+    throw error;
   }
   return { started: true, helper, run, stillHeld: [...always].filter(lifted), notes: planned.notes, next: nextAction(run) };
 }
@@ -1405,7 +1425,8 @@ function checkOwnPull(pull, ticket, head = pull.headRefOid) {
   const refuse = (what) => {
     throw new DeliverError(`pull request #${pull.number} ${what}`);
   };
-  if (ticket.pullsBefore?.includes(pull.number)) refuse(`was open before this run started #${ticket.number}`);
+  // GitHub numbers them in order, so this also refuses one that was closed then and reopened since.
+  if (!(pull.number > ticket.newestPull)) refuse(`was opened before this run started #${ticket.number}`);
   if (pull.state !== "OPEN") refuse(`is ${pull.state.toLowerCase()}`);
   if (pull.isCrossRepository) refuse("comes from a fork");
   if (!pull.author || !same(pull.author.login, pull.viewer)) refuse(`was opened by ${nameOf(pull.author)}, not by this run`);
@@ -1430,8 +1451,8 @@ function readFiles(rest, repository, number) {
   return files;
 }
 
-// A ticket's pull request with the held paths it changes. The files are read first, so a head that is
-// still the one given afterwards is the one they belong to.
+// A ticket's pull request with the held paths it changes. The files are read first, so that a push
+// while they are read shows in the head.
 function readPullAndHolds({ run, ticket, github, rest }) {
   const files = readFiles(rest, run.repository, ticket.pr);
   const pull = readPull(github, ticket.pr);
@@ -1439,7 +1460,7 @@ function readPullAndHolds({ run, ticket, github, rest }) {
   const holds = [];
   for (const { pattern, reason } of [...limits, ...always, ...unlessLifted.filter((entry) => !entry.lifted)]) {
     const regex = heldRegex(pattern, "Held paths");
-    const paths = files.flat().filter((file) => regex.test(file));
+    const paths = files.flat().filter((file) => holdsPath(regex, file));
     if (paths.length > 0) holds.push({ pattern, reason, paths });
   }
   // A held path could be among the ones not listed.
@@ -1464,6 +1485,7 @@ function rereadTicket(github, main, run, number) {
   if (issue?.typename !== "Issue") return { gone: "there is no issue with that number any more" };
   if (issue.state !== "OPEN") return { gone: "it was closed before the run reached it" };
   const pulls = readPages((after) => github(PULLS_QUERY, { after }).repository.pullRequests);
+  const newestPull = github(NEWEST_PULL_QUERY).repository.pullRequests.nodes[0]?.number ?? 0;
   const { otherText, inText, reasons, title, route } = readCandidate(issue, main, pulls);
   if (issue.subIssues.nodes.some((ref) => ref.state === "OPEN")) reasons.push("it has child tickets now, which are not on the run's list");
   const issues = readIssues(github, [...new Set([...run.specs, ...inText])]);
@@ -1474,7 +1496,7 @@ function rereadTicket(github, main, run, number) {
   for (const ref of blockers.filter((entry) => !aside.includes(entry))) {
     reasons.push(same(ref.repository.nameWithOwner, main.repo) ? `it is blocked by #${ref.number}, which is open` : BLOCKED_ELSEWHERE);
   }
-  return { otherText, title, route, pullsBefore: pulls.map((pull) => pull.number), reasons: [...new Set(reasons)], dependsOn: aside.map((ref) => run.tickets.find((entry) => entry.number === ref.number)) };
+  return { otherText, title, route, newestPull, reasons: [...new Set(reasons)], dependsOn: aside.map((ref) => run.tickets.find((entry) => entry.number === ref.number)) };
 }
 
 const UNMERGED = ["implementing", "fixing", "open", "landing"];
@@ -1494,8 +1516,8 @@ const EVENTS = {
       if (refusal) return { next: { ...nextAction(run), action: "wait", reason: refusal.reason } };
       const read = rereadTicket(github, main, run, ticket.number);
       if (read.gone) return void Object.assign(ticket, { state: "left out", reason: read.gone });
-      const { otherText, title, route, pullsBefore, reasons, dependsOn } = read;
-      Object.assign(ticket, { title, route, otherText, pullsBefore });
+      const { otherText, title, route, newestPull, reasons, dependsOn } = read;
+      Object.assign(ticket, { title, route, otherText, newestPull });
       if (reasons.length > 0) park(context, "not-ready", reasons.join("; "));
       else if (dependsOn.length > 0) {
         setAside(ticket, dependsOn[0]);
@@ -1567,8 +1589,9 @@ const EVENTS = {
       run.parksInARow = [];
     },
   },
+  // By this run while landing, or by someone else before it got there.
   merged: {
-    from: ["landing"],
+    from: ["open", "landing"],
     apply({ run, ticket, github }) {
       const { state, mergeCommit } = readPull(github, ticket.pr);
       if (state !== "MERGED") throw new DeliverError(`pull request #${ticket.pr} is ${state.toLowerCase()}, not merged`);

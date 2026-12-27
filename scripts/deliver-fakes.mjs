@@ -140,6 +140,7 @@ export function fakeGitHub({
       const pageInfo = { hasNextPage: from + pullsPerPage < open.length, endCursor: String(from + pullsPerPage) };
       return { repository: { pullRequests: { pageInfo, nodes } } };
     },
+    Newest: () => ({ repository: { pullRequests: { nodes: pulls.map(({ number }) => ({ number })).sort((a, b) => b.number - a.number).slice(0, 1) } } }),
     Pull: ({ number }, query) => {
       const found = pulls.find((entry) => entry.number === number);
       const asker = /^\s*viewer \{ login \}/m.test(query) ? { viewer: { login: viewer } } : {};

@@ -19,7 +19,8 @@ _Avoid_: Approval (which names one pull request), waiver, permission
 
 **Hold**:
 To leave a ticket's finished pull request open for a person to land, because it changes a path the
-repository reserves for them or one of the **delivery run**'s own limits. A hold is not a failure.
+repository reserves for them or one of the **delivery run**'s own limits, or because the merging
+guide leaves it to them. A hold is not a failure.
 _Avoid_: Block, park
 
 **Park**:

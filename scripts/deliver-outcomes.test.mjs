@@ -83,7 +83,7 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
       upTo("green", n);
       return event("held", n, "--text", "it changes src/pages/home.tsx");
     };
-    fn({ base, clone, world, run, started, event, stateOf, steps, upTo, land, park, hold, grant, record, fresh });
+    fn({ base, clone, world, github, run, started, event, stateOf, steps, upTo, land, park, hold, grant, record, fresh });
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -135,7 +135,7 @@ const NOTES = ["companion", "comment", "denied"];
 const MOVES = {
   waiting: ["started", "park", "merge-refused", "main-red"],
   implementing: ["opened", "problem", "park", "bump", "merge-refused", "main-red"],
-  open: ["problem", "green", "park", "bump", "merge-refused", "main-red"],
+  open: ["problem", "green", "merged", "park", "bump", "merge-refused", "main-red"],
   fixing: ["problem", "fixed", "park", "bump", "merge-refused", "main-red"],
   landing: ["problem", "green", "held", "merged", "park", "merge-refused", "bump", "main-red"],
   merged: ["settled", "release-failed", "deploy-failed", "merge-refused", "main-red"],
@@ -236,7 +236,7 @@ test("only the run's own session reports, about the ticket it is at, with the op
       ["opened", [], /--pr/],
       ["problem", [], /--problem/],
       ["problem", ["--problem", " "], /--problem/],
-      ["bump", ["--level", "minor", "--head", sha(1)], /--head/],
+      ["bump", ["--level", "minor", "--head", sha(1)], /bump.*--head/],
       ["park", ["--why", "decision"], /--text/],
       ["park", ["--why", "decision", "--text", " "], /--text/],
       ["park", ["--text", "x"], /--why/],
@@ -342,14 +342,25 @@ test("the grant covers the run's own pull request, once it is ready to land and 
   }, { viewer: "helper" });
 });
 
-test("a pull request that was open before the ticket was started is not the run's own", () => {
+test("a pull request from before the ticket was started is not the run's own, whatever state it was in", () => {
   withRun([issue(4)], ({ world, event }) => {
-    world.pulls.push(pull(7));
+    world.pulls.push(pull(6), pull(7, { headRefName: "feat/4-old", state: "CLOSED" }), pull(5));
     event("started", 4);
-    world.pulls[0].body = "Part of #4";
-    assert.throws(() => event("opened", 4, "--pr", 7), /#7 was open before this run started #4/);
+    for (const mine of world.pulls) {
+      Object.assign(mine, { state: "OPEN", body: "Part of #4" });
+      assert.throws(() => event("opened", 4, "--pr", mine.number), new RegExp(`#${mine.number} was opened before this run started #4`));
+    }
     world.pulls.push(pull(8, { headRefName: "feat/4-widget" }));
     assert.deepEqual(step(event("opened", 4, "--pr", 8)), ["check", 4]);
+  });
+});
+
+test("a pull request that someone else merges while its checks run has landed", () => {
+  withRun([issue(4), issue(5, { blockedBy: [4] })], ({ upTo, event, steps, stateOf }) => {
+    upTo("opened", 4);
+    assert.throws(() => event("merged", 4), /#40 is open, not merged/);
+    assert.deepEqual([step(steps.merged(4)), stateOf(4)], [["watch", 4], "landed"]);
+    assert.deepEqual(step(steps.settled(4)), ["start", 5]);
   });
 });
 
@@ -360,6 +371,7 @@ test("the grant covers only the head last reported green, which GitHub has to co
     const green = (...options) => () => run("event", "green", "--session", "runner", "--ticket", 4, ...options);
     assert.throws(green(), /green needs --head/);
     assert.throws(green("--head", "bbbbbbb"), /40-character/);
+    assert.throws(green("--head", `${headOf(40)}0`), /40-character/);
     assert.throws(green("--head", sha(1)), /#40.*its head is b+40/);
     event("green", 4);
     assert.equal(grant(4).granted, true);
@@ -378,6 +390,19 @@ test("the grant covers only the head last reported green, which GitHub has to co
     assert.throws(() => grant(4, null, sha(2)), /last reported green at 0+3/);
     world.pulls[0].author = { login: "stranger" };
     assert.throws(green("--head", sha(3)), /#40 was opened by stranger/);
+  });
+});
+
+test("a push while the files are read is not granted", () => {
+  withRun([issue(4)], ({ world, github, upTo, grant }) => {
+    upTo("green", 4);
+    const { rest } = github;
+    github.rest = (endpoint) => {
+      const files = rest(endpoint);
+      world.pulls[0].headRefOid = sha(9);
+      return files;
+    };
+    assert.throws(() => grant(4), /#40 is not at b+40: its head is 0+9/);
   });
 });
 
@@ -409,6 +434,9 @@ test("a held path holds the pull request unless it was lifted, and an always-hel
     assert.equal(held.text, "it changes src/pages/home.tsx, src/pages/about.tsx (how it looks is the maintainer's call)");
     assert.equal(grant(4, ["SRC/Pages/Home.tsx"]).granted, false, "whatever the case");
     assert.equal(grant(4, ["docs/src/pages/home.md"]).granted, true);
+    // A link or a submodule in the folder's place changes everything in it.
+    assert.deepEqual(grant(4, ["src/pages"]).holds[0].paths, ["src/pages"]);
+    assert.equal(grant(4, ["src/pages.ts"]).granted, true);
   });
   run({ "lift:^src/pages/": true, "lift:^db/migrations/": true }, MIGRATIONS, ({ grant }) => {
     assert.equal(grant(4, pages).granted, true);
@@ -425,6 +453,8 @@ test("a run's own limits are held where nothing else is, and nothing lifts them"
     ".claude/settings.json", ".claude/settings.local.json", "apps/web/.claude/settings.json", ".codex/hooks.json", ".codex/config.toml",
     "apps/web/scripts/guard.mjs", "apps/web/.codex/hooks.json",
     ".agents/skills/deliver/deliver.mjs", ".claude/skills/land/SKILL.md",
+    // Each could be a link or a submodule, with its own hooks or skills in it.
+    ".agents", ".claude", ".codex", "apps/web/.claude", "skills", ".claude/skills", ".claude/skills/land", ".agents/skills/deliver",
   ];
   withRun([issue(4)], ({ grant, upTo }) => {
     upTo("green", 4);
@@ -435,7 +465,7 @@ test("a run's own limits are held where nothing else is, and nothing lifts them"
     }
     const free = ["docs/agents/docs.md", "docs/guard.md", "scripts/guard.test.mjs", "scripts/safeguard.mjs", "docs/landing.md", "docs/landinggmerging.md", ".claude/skills/landing/SKILL.md", ".vscode/settings.json",
       "x/docs/agents/delivery.md", "docs/agents/delivery.md.bak", "scripts/guard.mjs.bak", "x/docs/agents/guard.md", "docs/agents/guard.mdx", "x.claude/settings.json",
-      ".claude/settings.json5", "myskills/land/x", "x/docs/landing+merging.md", "docs/landing+merging.md.bak"];
+      ".claude/settings.json5", "myskills", "x.claude", ".claude/skills/landing", ".codex.md", "myskills/land/x", "x/docs/landing+merging.md", "docs/landing+merging.md.bak"];
     for (const file of free) assert.equal(grant(4, [file]).granted, true, file);
   }, { files: { ...lists("none", "none"), ...guide } });
   // A lifted path that takes them in does not let them through.
@@ -800,10 +830,10 @@ test("what the run itself did to a blocker counts, whatever GitHub says of it", 
   }
   // A spec on the list stands for its open child tickets, and stays open itself.
   const spec = "## Problem Statement\n\nx\n\n## Solution\n\ny\n";
-  const family = [issue(1, { body: spec, children: [8] }), issue(8), issue(2, { body: "## Problem Statement\n\nx\n\n## Solution\n\ny\n", children: [4, 3] }), issue(3, { state: "CLOSED" }), issue(4), issue(5, { blockedBy: [2] })];
+  const family = [issue(1, { body: spec, children: [8] }), issue(8), issue(2, { body: "## Problem Statement\n\nx\n\n## Solution\n\ny\n", children: [14, 3] }), issue(3, { state: "CLOSED" }), issue(14), issue(5, { blockedBy: [2] })];
   withRun(family, ({ land, event }) => {
     land(8);
-    land(4);
+    land(14);
     assert.deepEqual(step(event("started", 5)), ["implement", 5]);
   }, { only: [1, 2, 5] });
   const grown = [issue(2, { children: [4] }), issue(4), issue(5, { blockedBy: [2] }), issue(9)];
