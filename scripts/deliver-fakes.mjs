@@ -73,7 +73,10 @@ export const commit = (messageHeadline, checks, oid = MAIN) => ({
   statusCheckRollup: checks.length === 0 ? null : { state: "SUCCESS", contexts: { totalCount: checks.length, nodes: checks } },
 });
 
-// An open pull request from this repository to `main`, unless the options say otherwise.
+export const headOf = (number) => String(number).padStart(40, "b");
+
+// An open pull request the owner opened from this repository to `main`, unless the options say
+// otherwise. `files` lists what it changes, by path, or as `[old, new]` for a renamed file.
 export const pull = (number, options = {}) => ({
   number,
   url: `https://github.com/${REPO}/pull/${number}`,
@@ -83,6 +86,9 @@ export const pull = (number, options = {}) => ({
   headRefName: "topic",
   body: "",
   mergeCommit: null,
+  author: { login: OWNER },
+  headRefOid: headOf(number),
+  changedFiles: (options.files ?? []).length,
   ...options,
 });
 
@@ -134,14 +140,16 @@ export function fakeGitHub({
       const pageInfo = { hasNextPage: from + pullsPerPage < open.length, endCursor: String(from + pullsPerPage) };
       return { repository: { pullRequests: { pageInfo, nodes } } };
     },
+    Newest: () => ({ repository: { pullRequests: { nodes: pulls.map(({ number }) => ({ number })).sort((a, b) => b.number - a.number).slice(0, 1) } } }),
     Pull: ({ number }, query) => {
       const found = pulls.find((entry) => entry.number === number);
-      if (!found) return { repository: { defaultBranchRef: { name: "main" }, pullRequest: null } };
+      const asker = /^\s*viewer \{ login \}/m.test(query) ? { viewer: { login: viewer } } : {};
+      if (!found) return { ...asker, repository: { defaultBranchRef: { name: "main" }, pullRequest: null } };
       // Only the fields the query asks for, as GitHub answers.
       const fields = Object.entries(pull(number, found)).filter(([field]) => new RegExp(`\\b${field}\\b`).test(query));
       const answer = Object.fromEntries(fields);
       if (answer.mergeCommit && !/parents \{ totalCount \}/.test(query)) answer.mergeCommit = { oid: answer.mergeCommit.oid };
-      return { repository: { defaultBranchRef: { name: "main" }, pullRequest: answer } };
+      return { ...asker, repository: { defaultBranchRef: { name: "main" }, pullRequest: answer } };
     },
     Issues: (_, query) => ({
       repository: Object.fromEntries(
@@ -154,8 +162,19 @@ export function fakeGitHub({
     }),
     Comments: ({ number, after }) => ({ repository: { issue: { comments: page(byNumber.get(number), Number(after)) } } }),
   };
-  return (query, variables) => {
+  const graphql = (query, variables) => {
     if (`${variables.owner}/${variables.name}` !== REPO) throw new Error(`no repository ${variables.owner}/${variables.name}`);
     return answers[/^query (\w+)/.exec(query)[1]](variables, query);
   };
+  // A pull request's files, as REST gives them: a page at a time, a renamed one with both paths, and
+  // no more than 3000.
+  graphql.rest = (endpoint) => {
+    const [, number, size, at] = new RegExp(`^repos/${REPO}/pulls/(\\d+)/files\\?per_page=(\\d+)&page=(\\d+)$`).exec(endpoint);
+    const files = pulls.find((entry) => entry.number === Number(number)).files ?? [];
+    if (at * size > 3000) throw new Error(`no page ${at}`);
+    return files
+      .slice((at - 1) * size, at * size)
+      .map((file) => (Array.isArray(file) ? { status: "renamed", previous_filename: file[0], filename: file[1] } : { status: "modified", filename: file }));
+  };
+  return graphql;
 }

@@ -151,7 +151,62 @@ test("a start that fails with no run active gives the real error, and starts not
   });
 });
 
-test("the helper writes nothing but its own record", () => {
+test("a run keeps the helper it started with, so that no ticket's branch can change how it is judged", () => {
+  withClone(({ clone, run, start, record }) => {
+    const { helper: kept } = start("runner");
+    assert.equal(kept, path.join(path.dirname(record), "deliver.mjs"));
+    assert.ok(readFileSync(kept).equals(readFileSync(helper)));
+    const said = spawnSync(process.execPath, [kept, "status"], { cwd: clone, encoding: "utf8" });
+    assert.equal(JSON.parse(said.stdout).run.session, "runner");
+    run("end", "--session", "runner");
+    assert.equal(existsSync(kept), false);
+  });
+});
+
+test("a start that is refused leaves the helper of the run that is active alone, even when both began at once", () => {
+  withClone(({ clone, run, start, record }) => {
+    const kept = path.join(path.dirname(record), "deliver.mjs");
+    const winner = () => {
+      start("winner");
+      writeFileSync(kept, "the winner's version");
+    };
+    const intact = () => assert.deepEqual([run("status").run.session, readFileSync(kept, "utf8")], ["winner", "the winner's version"]);
+    // The other start gets in once this one has made its checks, when it asks for the time.
+    let began = false;
+    const late = () => {
+      if (!began) {
+        began = true;
+        winner();
+      }
+      return now();
+    };
+    const argv = ["start", "5", ...ready(clone, "loser")];
+    assert.throws(() => runCommand(argv, { cwd: clone, now: late, graphql: fakeGitHub({ issues: [issue(5)] }) }), /already active.*winner/);
+    assert.equal(began, true);
+    intact();
+    for (const session of ["winner", "loser"]) assert.throws(() => start(session), /already active/);
+    intact();
+  });
+});
+
+test("a start that cannot keep its helper starts nothing", (t) => {
+  withClone(({ run, start, record }) => {
+    const full = t.mock.method(fs, "copyFileSync", () => {
+      throw new Error("no space left on device");
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => start("runner"), /no space left on device/);
+    } finally {
+      full.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([run("status").active, existsSync(path.dirname(record))], [false, false]);
+    assert.equal(start("runner").started, true);
+  });
+});
+
+test("the helper writes nothing but its own record and copy", () => {
   withClone(({ clone, run, start, plan, record }) => {
     assert.deepEqual([run("status").active, existsSync(path.dirname(record))], [false, false]);
     // A committed file with a new timestamp: git status would refresh the index over it.
@@ -167,7 +222,7 @@ test("the helper writes nothing but its own record", () => {
     assert.ok(readFileSync(path.join(clone, ".git", "index")).equals(index), "plan left the index alone");
     start("runner");
     assert.deepEqual(readdirSync(path.join(clone, ".git")).sort(), [...files, "deliver"].sort());
-    assert.deepEqual(readdirSync(path.dirname(record)), ["run.json"]);
+    assert.deepEqual(readdirSync(path.dirname(record)), ["deliver.mjs", "run.json"]);
     assert.deepEqual(readdirSync(clone), [".git", "a.txt"]);
   });
 });
@@ -206,7 +261,7 @@ test("the guard's denial gives the options plan and start take from it", () => {
 });
 
 test("bad arguments are refused", () => {
-  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, report, end, status, prove-guard/);
+  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, grant, report, end, status, prove-guard/);
   withClone(({ clone, git, run }) => {
     assert.throws(() => run("start", "5", "--session"), /--session/);
     assert.throws(() => run("status", "--sesion", "x"), /--sesion/);
@@ -569,6 +624,11 @@ test("the plan forecasts holds, asks about the ones the maintainer can lift, and
     assert.equal(holds("Change the app and its sql.", "^src/app/.*\\.sql$"), 0, "too short to mean the folder");
     const cased = plan(fakeGitHub({ issues: [says(3, "Change `SRC/Pages/home.tsx`.")] }), "3");
     assert.equal(cased.tickets[0].likelyHeld.length, 1, "whatever the case");
+    // A run's own limits are forecast where a ticket names one. Their words say too little.
+    const own = (text) => plan(fakeGitHub({ issues: [says(3, text)] }), "3").tickets[0].likelyHeld.map((hold) => hold.liftable);
+    assert.deepEqual([own("Edit `scripts/guard.mjs`."), own("Change the guard, its settings and a skill.")], [[false], []]);
+    const moved = fakeGitHub({ issues: [says(3, "Edit docs/landing.md.")], files: { "delivery.md": HELD, "merging.md": "## Guide\n\ndocs/landing.md\n", "docs/landing.md": GRANT } });
+    assert.equal(plan(moved, "3").tickets[0].likelyHeld.length, 1, "the merging guide, wherever it is");
     const both = `${HELD}- \`^src/pages/\` — also here.\n`;
     const twice = plan(fakeGitHub({ issues: [says(3, "Change src/pages/home.tsx.")], files: { "delivery.md": both } }), "3");
     assert.ok(twice.tickets[0].likelyHeld.every((hold) => !hold.liftable));
@@ -648,7 +708,9 @@ test("start records the list, the answers and the held paths, and later changes 
     assert.deepEqual(recorded.tickets.map((ticket) => [ticket.number, ticket.blockedBy]), [[4, []], [5, [4]]]);
     assert.deepEqual([recorded.repository, recorded.main], [REPO, MAIN]);
     assert.deepEqual(recorded.answers, { "lift:^src/pages/": true });
-    assert.deepEqual(recorded.held, {
+    const { ownLimits, ...held } = recorded.held;
+    assert.ok(ownLimits.some((entry) => entry.pattern.includes("delivery")));
+    assert.deepEqual(held, {
       unlessLifted: [{ pattern: "^src/pages/", reason: "how the site looks is the maintainer's call.", lifted: true }],
       always: [{ pattern: "^db/migrations/", reason: "a merge migrates the production database." }],
     });

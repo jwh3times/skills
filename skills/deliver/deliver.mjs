@@ -10,6 +10,7 @@
 //   node .agents/skills/deliver/deliver.mjs start <n>... <options> [--answers <file>]
 //   node .agents/skills/deliver/deliver.mjs next
 //   node .agents/skills/deliver/deliver.mjs event <name> --session <id> [--ticket <n>] <its options>
+//   node .agents/skills/deliver/deliver.mjs grant --session <id> --pr <n> --head <sha>
 //   node .agents/skills/deliver/deliver.mjs report
 //   node .agents/skills/deliver/deliver.mjs status
 //   node .agents/skills/deliver/deliver.mjs end   (--session <id> | --force)
@@ -43,9 +44,10 @@
 //              `main` must be green
 //   implement  work on `text`, the ticket as its owner has it now (null when the issue is gone), until
 //              `opened --pr <n>`
-//   check      wait for the checks and reviews: `green`, or `problem --problem <name>...`
+//   check      wait for the checks and reviews: `green --head <sha>`, the full sha of the commit whose
+//              checks passed, or `problem --problem <name>...`
 //   fix        fix `problems`, in round `round` of five, then `fixed --text <what was done>`
-//   land       merge it: `merged`, `held --text <why>` or `merge-refused --text <what was said>`
+//   land       merge it, if `grant` allows: `merged`, `held` or `merge-refused --text <what was said>`
 //   watch      wait for the merge's release and deploys: `settled`, or `release-failed` or
 //              `deploy-failed` with `--text <evidence>`
 //   wait       `main` is not known to be green yet, for `reason`: report `started` again later. When
@@ -56,6 +58,9 @@
 //   finish     nothing is left to do
 // These can come at other times too:
 //   problem    from `implement` to `land`, for something this run can fix
+//   merged     also while the checks run, when someone else merged it
+//   green      again while landing, once the checks have passed on a head this run itself made since,
+//              by catching up with `main` for instance. Never for a commit someone else pushed
 //   park       before the merge, with `--why <why> --text <reason>`, for what only the maintainer can
 //              give: a `decision`, a step for the `maintainer`, a `denied` command it can't do without,
 //              an open `disagreement` about correctness or security, or somebody else's `thread`
@@ -76,16 +81,28 @@
 // comes back the same name, from `fixedBefore`. One that survives two fixes parks the ticket, and so
 // does a problem left after five rounds, those before its pull request included.
 //
+// `grant` says whether the run may merge a pull request at the full sha about to be merged, and changes
+// nothing. `granted` is true, or false for one that is held: `holds` gives each held path it changes,
+// by the files it really changes, a renamed one's old path and a link in a folder's place included, and
+// `text` says so in a line. One whose files GitHub does not list in full is held as well, with `pattern` null. Everything else is an
+// error, and no error allows a merge: a pull request this run did not open for a ticket on its list, one
+// that is not ready to land, a head other than the one last reported green, a run that has ended or
+// halted, a call to GitHub that failed. A held path lets nothing through unless the user lifted it. The
+// run's own limits are held in every repository, whatever its lists say. `held` works out the same reason
+// itself, and needs a --text only when nothing is held: the merging guide may leave more to the user.
+//
 // `report` gives the facts for the final report, and so does `end`, which removes the record.
 //
 // The record is `deliver/run.json` in the Git directory that all of a clone's worktrees share, so a
-// clone has at most one run and the record is never committed. This script writes only that file, and
-// `run.json.new` beside it for a moment, to replace it whole. `scripts/guard.mjs` also names that
-// path and reads `session` from it: change both.
+// clone has at most one run and the record is never committed. `start` puts a copy of this script beside
+// it, and says where in `helper`. Use that copy for the rest of the run: the one in the checkout may be
+// on the branch of a ticket that changes it, which would then judge itself. This script writes only
+// those two files, and `run.json.new` for a moment, to replace the record whole. `scripts/guard.mjs`
+// also names the record's path and reads `session` from it: change both.
 // Every command prints one JSON object, and exits 1 with `{ "error": ... }` on failure.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +113,7 @@ const HARNESSES = ["claude", "codex"];
 // The skills a run follows, whose missing settings would stop it halfway.
 const RUN_SKILLS = ["ci-triage", "docs-updater", "land", "open-pr", "test-prover"];
 const DELIVERY_SETTINGS = "docs/agents/delivery.md";
+const MERGING_SETTINGS = "docs/agents/merging.md";
 
 export class DeliverError extends Error {}
 
@@ -188,7 +206,7 @@ function ownRun(record, session) {
 }
 
 const isWhole = (run) =>
-  [run?.tickets, run?.leftOut, run?.specs, run?.parksInARow, run?.log].every(Array.isArray) &&
+  [run?.tickets, run?.leftOut, run?.specs, run?.parksInARow, run?.log, run?.held?.unlessLifted, run?.held?.always, run?.held?.ownLimits].every(Array.isArray) &&
   run.log.every((entry) => typeof entry?.event === "string") &&
   typeof run.repository === "string" &&
   Boolean(run.answers) &&
@@ -229,6 +247,13 @@ function ghGraphql(query, variables) {
   return body.data;
 }
 
+function ghRest(endpoint) {
+  const result = spawnSync("gh", ["api", endpoint], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (result.error) throw new DeliverError(`could not run gh: ${result.error.message}`);
+  if (result.status !== 0) throw new DeliverError(result.stderr.trim() || "gh failed");
+  return JSON.parse(result.stdout);
+}
+
 const MAIN_QUERY = `query Main($owner: String!, $name: String!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
@@ -255,9 +280,16 @@ const PULLS_QUERY = `query Pulls($owner: String!, $name: String!, $after: String
   }
 }`;
 
+const NEWEST_PULL_QUERY = `query Newest($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number } }
+  }
+}`;
+
 const PULL_QUERY = `query Pull($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) { defaultBranchRef { name } pullRequest(number: $number) {
-    number url state isCrossRepository baseRefName headRefName body mergeCommit { oid parents { totalCount } }
+    number url state isCrossRepository baseRefName headRefName headRefOid changedFiles body author { login } mergeCommit { oid parents { totalCount } }
   } }
 }`;
 
@@ -369,6 +401,33 @@ function heldRegex(pattern, heading) {
   }
 }
 
+// Whether a pattern holds a path, or everything in it: a link or a submodule in a held folder's place is
+// one path, without the folder's last slash.
+const holdsPath = (regex, name) => regex.test(name) || regex.test(`${name}/`);
+
+// What a run may never change by itself, in any repository: the files that set its limits, apply them,
+// or could switch them off. An agent's or a skill's own file can register hooks too, but only more of
+// them, and none can overrule the guard: a denial wins.
+const MERGE_RULES = "it says what a run may merge";
+const OWN_LIMITS = [
+  ["^docs/agents/delivery\\.md$", "it lists what a run holds"],
+  ["(?:^|/)scripts/guard\\.mjs$|^docs/agents/guard\\.md$", "it is the guard a run works under, or its settings"],
+  ["(?:^|/)\\.claude/settings(?:\\.local)?\\.json$|(?:^|/)\\.codex/(?:hooks\\.json|config\\.toml)$", "it registers the hooks a run works under"],
+  ["(?:^|/)skills/(?:deliver|land)/", "it applies a run's limits"],
+  ["^docs/agents/merging\\.md$", MERGE_RULES],
+];
+
+// Where a link or a submodule would bring hooks or skills with it. Left out of the forecast: a ticket
+// that names one of these folders rarely replaces it.
+const LINKS = { pattern: "(?:^|/)(?:\\.(?:agents|claude|codex)|skills)$", reason: "a link there brings its own hooks or skills" };
+
+// Those limits, with the merging guide when the repository keeps it in another file.
+function ownLimits(guide) {
+  const limits = OWN_LIMITS.map(([pattern, reason]) => ({ pattern, reason }));
+  if (guide !== null && guide !== MERGING_SETTINGS) limits.push({ pattern: `^${guide.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, reason: MERGE_RULES });
+  return limits;
+}
+
 function readHeldPaths(text) {
   const sections = sectionsOf(text);
   const held = {};
@@ -385,8 +444,9 @@ function readHeldPaths(text) {
 
 // A held path a ticket's text suggests it will touch: one it names, or one whose folder or file it
 // mentions as a word (`migration` for `^db/migrations/`). A forecast only: what decides is the
-// files the pull request really changes.
-function forecastHolds(text, held) {
+// files the pull request really changes. The run's own limits count only when named: their words
+// (`settings`, `guard`) are in too many tickets.
+function forecastHolds(text, held, limits) {
   const tokens = text
     .split(/[\s`'"()[\]<>,;]+/)
     .filter((token) => !token.includes("://"))
@@ -397,13 +457,13 @@ function forecastHolds(text, held) {
   const lists = [
     ...held.unlessLifted.map((entry) => ({ ...entry, liftable: !always.has(entry.pattern) })),
     ...held.always.map((entry) => ({ ...entry, liftable: false })),
+    ...limits.map((entry) => ({ ...entry, liftable: false, onlyNamed: true })),
   ];
   const likely = [];
-  for (const { pattern, reason, liftable } of lists) {
+  for (const { pattern, reason, liftable, onlyNamed = false } of lists) {
     const regex = heldRegex(pattern, "Held paths");
-    // A folder may be named without its last slash.
-    const named = paths.find((name) => regex.test(name) || regex.test(`${name}/`));
-    const mentioned = lastWords(pattern).flatMap((word) => [word, word.replace(/s$/, ""), `${word}s`]).find((form) => words.has(form));
+    const named = paths.find((name) => holdsPath(regex, name));
+    const mentioned = onlyNamed ? undefined : lastWords(pattern).flatMap((word) => [word, word.replace(/s$/, ""), `${word}s`]).find((form) => words.has(form));
     if (named) likely.push({ pattern, reason, liftable, because: `it names ${named}` });
     else if (mentioned) likely.push({ pattern, reason, liftable, because: `it mentions "${mentioned}"` });
   }
@@ -1054,7 +1114,7 @@ function readMain(github) {
 }
 
 function readGuide(github, main) {
-  const own = { file: "docs/agents/merging.md", text: main.settings.get("merging.md") ?? "" };
+  const own = { file: MERGING_SETTINGS, text: main.settings.get("merging.md") ?? "" };
   const value = sectionsOf(own.text).get("guide");
   if (value === undefined) return own;
   const written = /^(?:`([^`]+)`|\[[^\]]*\]\(([^)\s]+)\)|([\w./-]+\.\w+))/.exec(value);
@@ -1117,7 +1177,7 @@ function plan(record, { positionals, values: options }, { cwd, graphql, codexHom
 
   const tickets = (cycles.length > 0 ? unordered : ordered).map((ticket) => ({
     ...ticket,
-    likelyHeld: held ? forecastHolds(ownText(ticket), held) : [],
+    likelyHeld: held ? forecastHolds(ownText(ticket), held, ownLimits(guide.file)) : [],
   }));
   return {
     ready: refusals.length === 0,
@@ -1188,8 +1248,10 @@ function start(record, args, context) {
     held: {
       unlessLifted: planned.held.unlessLifted.map((entry) => ({ ...entry, lifted: lifted(entry.pattern) && !always.has(entry.pattern) })),
       always: planned.held.always,
+      ownLimits: [...ownLimits(planned.mergingGuide), LINKS],
     },
   };
+  const helper = path.join(path.dirname(record), "deliver.mjs");
   try {
     mkdirSync(path.dirname(record), { recursive: true });
     // `wx` fails when the file exists, so two sessions starting at once cannot both succeed.
@@ -1199,7 +1261,14 @@ function start(record, args, context) {
     if (!other.active) throw error;
     throw new DeliverError(alreadyActive(other), { cause: error });
   }
-  return { started: true, run, stillHeld: [...always].filter(lifted), notes: planned.notes, next: nextAction(run) };
+  // Only now is the folder this run's own: before, the copy could replace that of a run that got in first.
+  try {
+    copyFileSync(fileURLToPath(import.meta.url), helper);
+  } catch (error) {
+    rmSync(path.dirname(record), { recursive: true });
+    throw error;
+  }
+  return { started: true, helper, run, stillHeld: [...always].filter(lifted), notes: planned.notes, next: nextAction(run) };
 }
 
 function end(record, { values: { session, force } }) {
@@ -1213,7 +1282,7 @@ function end(record, { values: { session, force } }) {
     }
   }
   const facts = isWhole(run) ? factsOf(run) : null;
-  // The folder holds nothing else, and removing it clears whatever stands in the record's place.
+  // The folder holds nothing of anyone else's, and removing it clears whatever stands in the record's place.
   rmSync(path.dirname(record), { recursive: true });
   return { ended: true, run, report: facts };
 }
@@ -1320,7 +1389,7 @@ function refuseMerge(context) {
   halt(context, "merge-refused", ticket.pr ? `the merge of #${ticket.pr} was refused` : "a merge was refused", toldBy(options), ticket.number);
 }
 
-const toldBy = ({ text, problem }) => text ?? problem.join("\n");
+const toldBy = ({ text, problem }) => text ?? problem?.join("\n") ?? "nothing more was said";
 
 const MERGE_COMMAND =
   /\bgh(?:\.exe)?\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*pr\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*merge\b|\/pulls\/[^\/\s]+\/merge\b|\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
@@ -1336,21 +1405,78 @@ function tellsOfRefusedMerge(name, options) {
 }
 
 function readPull(github, number) {
-  const { repository } = github(PULL_QUERY, { number });
+  const { viewer, repository } = github(PULL_QUERY, { number });
   if (!repository.pullRequest) throw new DeliverError(`there is no pull request #${number}`);
-  return { ...repository.pullRequest, main: repository.defaultBranchRef.name };
+  return { ...repository.pullRequest, viewer: viewer.login, main: repository.defaultBranchRef.name };
 }
 
-function openedPull(github, number, ticket) {
-  const pull = readPull(github, number);
+function pullNumber(given) {
+  if (!/^#?[1-9]\d*$/.test(given)) throw new DeliverError(`--pr takes a pull request's number; got ${given}`);
+  return Number(given.replace("#", ""));
+}
+
+function checkSha(head) {
+  if (!/^[0-9a-f]{40}$/i.test(head)) throw new DeliverError(`--head takes the full 40-character sha of the commit; got ${head}`);
+}
+
+// Refuses a pull request that the run cannot have opened for the ticket, a Dependabot one included, or
+// that is not at the head given.
+function checkOwnPull(pull, ticket, head = pull.headRefOid) {
   const refuse = (what) => {
-    throw new DeliverError(`pull request #${number} ${what}`);
+    throw new DeliverError(`pull request #${pull.number} ${what}`);
   };
+  // GitHub numbers them in order, so this also refuses one that was closed then and reopened since.
+  if (!(pull.number > ticket.newestPull)) refuse(`was opened before this run started #${ticket.number}`);
   if (pull.state !== "OPEN") refuse(`is ${pull.state.toLowerCase()}`);
   if (pull.isCrossRepository) refuse("comes from a fork");
+  if (!pull.author || !same(pull.author.login, pull.viewer)) refuse(`was opened by ${nameOf(pull.author)}, not by this run`);
   if (pull.baseRefName !== pull.main) refuse(`goes to ${pull.baseRefName}, not ${pull.main}`);
   if (!namesIssue(pull, ticket.number)) refuse(`names #${ticket.number} in neither its branch nor its body`);
-  return pull;
+  if (!same(pull.headRefOid, head)) refuse(`is not at ${head}: its head is ${pull.headRefOid}`);
+}
+
+// GitHub lists no more than 3000 files of a pull request.
+const FILES_PER_PAGE = 100;
+const FILE_PAGES = 30;
+
+// The paths of each file a pull request changes. GraphQL does not give a renamed file's old one, so
+// this is REST.
+function readFiles(rest, repository, number) {
+  const files = [];
+  for (let page = 1; page <= FILE_PAGES; page += 1) {
+    const read = rest(`repos/${repository}/pulls/${number}/files?per_page=${FILES_PER_PAGE}&page=${page}`);
+    files.push(...read.map((file) => [file.previous_filename, file.filename].filter(Boolean)));
+    if (read.length < FILES_PER_PAGE) break;
+  }
+  return files;
+}
+
+// A ticket's pull request with the held paths it changes. The files are read first, so that a push
+// while they are read shows in the head.
+function readPullAndHolds({ run, ticket, github, rest }) {
+  const files = readFiles(rest, run.repository, ticket.pr);
+  const pull = readPull(github, ticket.pr);
+  const { unlessLifted, always, ownLimits: limits } = run.held;
+  const holds = [];
+  for (const { pattern, reason } of [...limits, ...always, ...unlessLifted.filter((entry) => !entry.lifted)]) {
+    const regex = heldRegex(pattern, "Held paths");
+    const paths = files.flat().filter((file) => holdsPath(regex, file));
+    if (paths.length > 0) holds.push({ pattern, reason, paths });
+  }
+  // A held path could be among the ones not listed.
+  if (files.length !== pull.changedFiles) holds.push({ pattern: null, reason: `GitHub lists ${files.length} changed files and counts ${pull.changedFiles}, so which it changes is not certain`, paths: [] });
+  return { pull, holds, text: holds.length > 0 ? sayHolds(holds) : null };
+}
+
+const SHOWN_PATHS = 5;
+
+function sayHolds(holds) {
+  const say = ({ reason, paths }) => {
+    if (paths.length === 0) return reason;
+    const more = paths.length > SHOWN_PATHS ? ` and ${paths.length - SHOWN_PATHS} more` : "";
+    return `it changes ${paths.slice(0, SHOWN_PATHS).join(", ")}${more} (${reason.replace(/\.$/, "")})`;
+  };
+  return holds.map(say).join("; ");
 }
 
 // The ticket as it is now: gone or closed, or its text and whatever keeps it from being started.
@@ -1359,6 +1485,7 @@ function rereadTicket(github, main, run, number) {
   if (issue?.typename !== "Issue") return { gone: "there is no issue with that number any more" };
   if (issue.state !== "OPEN") return { gone: "it was closed before the run reached it" };
   const pulls = readPages((after) => github(PULLS_QUERY, { after }).repository.pullRequests);
+  const newestPull = github(NEWEST_PULL_QUERY).repository.pullRequests.nodes[0]?.number ?? 0;
   const { otherText, inText, reasons, title, route } = readCandidate(issue, main, pulls);
   if (issue.subIssues.nodes.some((ref) => ref.state === "OPEN")) reasons.push("it has child tickets now, which are not on the run's list");
   const issues = readIssues(github, [...new Set([...run.specs, ...inText])]);
@@ -1369,7 +1496,7 @@ function rereadTicket(github, main, run, number) {
   for (const ref of blockers.filter((entry) => !aside.includes(entry))) {
     reasons.push(same(ref.repository.nameWithOwner, main.repo) ? `it is blocked by #${ref.number}, which is open` : BLOCKED_ELSEWHERE);
   }
-  return { otherText, title, route, reasons: [...new Set(reasons)], dependsOn: aside.map((ref) => run.tickets.find((entry) => entry.number === ref.number)) };
+  return { otherText, title, route, newestPull, reasons: [...new Set(reasons)], dependsOn: aside.map((ref) => run.tickets.find((entry) => entry.number === ref.number)) };
 }
 
 const UNMERGED = ["implementing", "fixing", "open", "landing"];
@@ -1389,8 +1516,8 @@ const EVENTS = {
       if (refusal) return { next: { ...nextAction(run), action: "wait", reason: refusal.reason } };
       const read = rereadTicket(github, main, run, ticket.number);
       if (read.gone) return void Object.assign(ticket, { state: "left out", reason: read.gone });
-      const { otherText, title, route, reasons, dependsOn } = read;
-      Object.assign(ticket, { title, route, otherText });
+      const { otherText, title, route, newestPull, reasons, dependsOn } = read;
+      Object.assign(ticket, { title, route, otherText, newestPull });
       if (reasons.length > 0) park(context, "not-ready", reasons.join("; "));
       else if (dependsOn.length > 0) {
         setAside(ticket, dependsOn[0]);
@@ -1402,8 +1529,8 @@ const EVENTS = {
     from: ["implementing"],
     needs: ["pr"],
     apply({ ticket, options, github }) {
-      if (!/^#?[1-9]\d*$/.test(options.pr)) throw new DeliverError(`--pr takes a pull request's number; got ${options.pr}`);
-      const pull = openedPull(github, Number(options.pr.replace("#", "")), ticket);
+      const pull = readPull(github, pullNumber(options.pr));
+      checkOwnPull(pull, ticket);
       Object.assign(ticket, { state: "open", pr: pull.number, branch: pull.headRefName });
     },
   },
@@ -1433,25 +1560,38 @@ const EVENTS = {
       ticket.problems = [];
     },
   },
-  // Every check passed, and every review comment was fixed or answered.
+  // Every check passed at this head, and every review comment was fixed or answered. Only this head is
+  // granted, so one the run made while landing is reported in turn, and nobody else's push gets in.
   green: {
-    from: ["open"],
-    apply({ ticket }) {
-      ticket.state = "landing";
+    from: ["open", "landing"],
+    needs: ["head"],
+    apply({ ticket, options, github }) {
+      checkSha(options.head);
+      const pull = readPull(github, ticket.pr);
+      checkOwnPull(pull, ticket, options.head);
+      Object.assign(ticket, { state: "landing", head: pull.headRefOid });
     },
   },
+  // Its checks are green and its comments dealt with, or it would not be landing.
   held: {
     from: ["landing"],
-    needs: ["text", "merge-refused"],
+    needs: ["merge-refused"],
+    takes: ["text"],
     choices: { "merge-refused": YES_NO },
-    apply({ run, ticket, options }) {
-      Object.assign(ticket, { state: "held", reason: options.text });
+    apply(context) {
+      const { run, ticket, options } = context;
+      const { pull, text } = readPullAndHolds(context);
+      if (pull.state !== "OPEN") throw new DeliverError(`pull request #${ticket.pr} is ${pull.state.toLowerCase()}, so it cannot be held`);
+      const reasons = [...new Set([text, options.text].filter(Boolean))];
+      if (reasons.length === 0) throw new DeliverError(`#${ticket.pr} changes no held path. When the merging guide leaves it to the user, say so with --text or --text-file`);
+      Object.assign(ticket, { state: "held", reason: reasons.join("; ") });
       setDependentsAside(run);
       run.parksInARow = [];
     },
   },
+  // By this run while landing, or by someone else before it got there.
   merged: {
-    from: ["landing"],
+    from: ["open", "landing"],
     apply({ run, ticket, github }) {
       const { state, mergeCommit } = readPull(github, ticket.pr);
       if (state !== "MERGED") throw new DeliverError(`pull request #${ticket.pr} is ${state.toLowerCase()}, not merged`);
@@ -1545,8 +1685,8 @@ const githubOf = ({ repository }, graphql) => {
   return (query, variables = {}) => graphql(query, { owner, name, ...variables });
 };
 
-function event(record, { positionals: [name, ...rest], values }, { cwd, now, graphql }) {
-  if (!Object.hasOwn(EVENTS, name ?? "") || rest.length > 0) throw new DeliverError(`event takes one of: ${Object.keys(EVENTS).join(", ")}`);
+function event(record, { positionals: [name, ...more], values }, { cwd, now, graphql, rest }) {
+  if (!Object.hasOwn(EVENTS, name ?? "") || more.length > 0) throw new DeliverError(`event takes one of: ${Object.keys(EVENTS).join(", ")}`);
   if (!values.session) throw new DeliverError("event needs --session <id>");
   const run = ownRun(record, values.session);
   const { from, ofRun, apply } = EVENTS[name];
@@ -1556,7 +1696,7 @@ function event(record, { positionals: [name, ...rest], values }, { cwd, now, gra
   const github = githubOf(run, graphql);
   const { problem, ...fields } = options;
   const entry = { event: name, ...(ticket ? { ticket: ticket.number } : {}), ...fields, ...(problem ? { problems: problem } : {}) };
-  const context = { run, ticket, options, github, now, entry };
+  const context = { run, ticket, options, github, rest, now, entry };
   if (!run.halted && tellsOfRefusedMerge(name, options)) refuseMerge(context);
   else {
     const result = apply(context);
@@ -1592,6 +1732,25 @@ function eventTicket(run, name, number) {
     throw new DeliverError(`#${ticket.number} is ${stageOf(ticket)}, so ${name} cannot happen now. What can: ${nextAction(run).then.join(", ")}`);
   }
   return ticket;
+}
+
+// Whether the run may merge a pull request at this head. The only two answers are that it may and
+// that it is held: whatever else stands in the way is an error, so nothing can be taken for a yes.
+function grant(record, { values: { session, pr, head } }, { graphql, rest }) {
+  const lacking = Object.entries({ session, pr, head }).filter(([, value]) => !value).map(([option]) => `--${option}`);
+  if (lacking.length > 0) throw new DeliverError(`grant needs ${lacking.join(", ")}`);
+  checkSha(head);
+  const number = pullNumber(pr);
+  const run = ownRun(record, session);
+  if (run.halted) throw new DeliverError(`The run halted: ${run.halted.reason}. It merges nothing more.`);
+  const ticket = run.tickets.find((entry) => entry.pr === number);
+  if (!ticket) throw new DeliverError(`this run did not open pull request #${number} for a ticket on its list`);
+  const stage = stageOf(ticket);
+  if (stage !== "landing") throw new DeliverError(`#${ticket.number} is ${stage}, so #${ticket.pr} is not to be merged now`);
+  if (!same(ticket.head, head)) throw new DeliverError(`pull request #${ticket.pr} was last reported green at ${ticket.head}, not at ${head}`);
+  const { pull, holds, text } = readPullAndHolds({ run, ticket, github: githubOf(run, graphql), rest });
+  checkOwnPull(pull, ticket, head);
+  return { granted: holds.length === 0, ticket: ticket.number, pr: ticket.pr, head: pull.headRefOid, holds, text };
 }
 
 function next(record, _args, { graphql }) {
@@ -1636,30 +1795,31 @@ function proveGuard() {
   throw new DeliverError("The guard is not on: it would have denied this command. Do not start a delivery run.");
 }
 
-const COMMANDS = { plan, start, next, event, report, end, status: readRun, "prove-guard": proveGuard };
+const COMMANDS = { plan, start, next, event, grant, report, end, status: readRun, "prove-guard": proveGuard };
 const TEXT = { type: "string" };
 const PREFLIGHT = { repo: TEXT, harness: TEXT, session: TEXT, "permission-mode": TEXT, guarded: TEXT };
 const OPTIONS = {
   plan: PREFLIGHT,
   start: { ...PREFLIGHT, answers: TEXT },
   event: {
-    session: TEXT, ticket: TEXT, pr: TEXT, problem: { type: "string", multiple: true }, why: TEXT, "merge-refused": TEXT, level: TEXT,
+    session: TEXT, ticket: TEXT, pr: TEXT, head: TEXT, problem: { type: "string", multiple: true }, why: TEXT, "merge-refused": TEXT, level: TEXT,
     version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT,
   },
+  grant: { session: TEXT, pr: TEXT, head: TEXT },
   end: { session: TEXT, force: { type: "boolean" } },
 };
 
 export function runCommand(
   argv,
-  { cwd = process.cwd(), now = () => new Date(), graphql = ghGraphql, codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex") } = {},
+  { cwd = process.cwd(), now = () => new Date(), graphql = ghGraphql, rest = ghRest, codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex") } = {},
 ) {
-  const [name, ...rest] = argv;
+  const [name, ...args] = argv;
   if (!Object.hasOwn(COMMANDS, name ?? "")) {
     throw new DeliverError(`Expected one of: ${Object.keys(COMMANDS).join(", ")}`);
   }
-  const parsed = parseArgs({ args: rest, options: OPTIONS[name] ?? {}, allowPositionals: ["plan", "start", "event"].includes(name) });
+  const parsed = parseArgs({ args, options: OPTIONS[name] ?? {}, allowPositionals: ["plan", "start", "event"].includes(name) });
   const record = name === "prove-guard" ? null : recordPath(cwd);
-  return COMMANDS[name](record, parsed, { cwd, now, graphql, codexHome });
+  return COMMANDS[name](record, parsed, { cwd, now, graphql, rest, codexHome });
 }
 
 function cli() {
