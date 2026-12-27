@@ -32,6 +32,15 @@ anywhere. A malformed bullet or regex refuses the run and is quoted, as is an in
 indented line that starts with a pattern and its dash, either of which could otherwise pass for the
 end of the reason above it.
 
+A pull request is held for any file it really changes, a renamed file's old path included. A ticket's
+text only forecasts it.
+
+**A run's own limits are held in every repository**, whatever the lists say, and are never lifted:
+this file; `scripts/guard.mjs` and `docs/agents/guard.md`; the files that register hooks
+(`.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`, `.codex/config.toml`);
+the installed `deliver` and `land` skills; and `docs/agents/merging.md`, with the `Guide` when that is
+another file. They need no entry here.
+
 A run reads both lists once, from `main`, when it starts. A change to them that lands during the run,
 the run's own merges included, counts from the next one.
 

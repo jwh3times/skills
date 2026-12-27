@@ -206,7 +206,7 @@ test("the guard's denial gives the options plan and start take from it", () => {
 });
 
 test("bad arguments are refused", () => {
-  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, report, end, status, prove-guard/);
+  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, grant, report, end, status, prove-guard/);
   withClone(({ clone, git, run }) => {
     assert.throws(() => run("start", "5", "--session"), /--session/);
     assert.throws(() => run("status", "--sesion", "x"), /--sesion/);
@@ -569,6 +569,11 @@ test("the plan forecasts holds, asks about the ones the maintainer can lift, and
     assert.equal(holds("Change the app and its sql.", "^src/app/.*\\.sql$"), 0, "too short to mean the folder");
     const cased = plan(fakeGitHub({ issues: [says(3, "Change `SRC/Pages/home.tsx`.")] }), "3");
     assert.equal(cased.tickets[0].likelyHeld.length, 1, "whatever the case");
+    // A run's own limits are forecast where a ticket names one. Their words say too little.
+    const own = (text) => plan(fakeGitHub({ issues: [says(3, text)] }), "3").tickets[0].likelyHeld.map((hold) => hold.liftable);
+    assert.deepEqual([own("Edit `scripts/guard.mjs`."), own("Change the guard, its settings and a skill.")], [[false], []]);
+    const moved = fakeGitHub({ issues: [says(3, "Edit docs/landing.md.")], files: { "delivery.md": HELD, "merging.md": "## Guide\n\ndocs/landing.md\n", "docs/landing.md": GRANT } });
+    assert.equal(plan(moved, "3").tickets[0].likelyHeld.length, 1, "the merging guide, wherever it is");
     const both = `${HELD}- \`^src/pages/\` — also here.\n`;
     const twice = plan(fakeGitHub({ issues: [says(3, "Change src/pages/home.tsx.")], files: { "delivery.md": both } }), "3");
     assert.ok(twice.tickets[0].likelyHeld.every((hold) => !hold.liftable));
@@ -648,7 +653,9 @@ test("start records the list, the answers and the held paths, and later changes 
     assert.deepEqual(recorded.tickets.map((ticket) => [ticket.number, ticket.blockedBy]), [[4, []], [5, [4]]]);
     assert.deepEqual([recorded.repository, recorded.main], [REPO, MAIN]);
     assert.deepEqual(recorded.answers, { "lift:^src/pages/": true });
-    assert.deepEqual(recorded.held, {
+    const { ownLimits, ...held } = recorded.held;
+    assert.ok(ownLimits.some((entry) => entry.pattern.includes("delivery")));
+    assert.deepEqual(held, {
       unlessLifted: [{ pattern: "^src/pages/", reason: "how the site looks is the maintainer's call.", lifted: true }],
       always: [{ pattern: "^db/migrations/", reason: "a merge migrates the production database." }],
     });

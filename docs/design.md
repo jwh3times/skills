@@ -1115,8 +1115,8 @@ per-project install and the shared scripts are recorded under Architecture.
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
     the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
-    guard's part, skills#263, preflight, skills#265, and the outcomes, skills#266). The user wants two
-    ways of working: gating every phase, as today, and handing over a planned batch that lands
+    guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, and the grant, skills#267). The user
+    wants two ways of working: gating every phase, as today, and handing over a planned batch that lands
     without them. The terms are in `GLOSSARY.md`. Two specs, the guard first, since it helps both
     ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
@@ -1143,7 +1143,7 @@ per-project install and the shared scripts are recorded under Architecture.
       notifies the user where the harness can and, for a red `main` or a failed release or deploy,
       gives the revert command. It never reverts, because a revert deploys again and does not undo a
       migration.
-    - **Merges that deploy are allowed; listed paths are held.** Five consumers migrate a production
+    - **Merges that deploy are allowed; listed paths are held**, and so are the run's own limits. Five consumers migrate a production
       database on merge (apexracers, magic-agenda, Nearcited, PressGolf, TirelessInvest), two of them
       with no workflow that shows it. Each repository lists its held paths, migrations first, and
       one with no list cannot start a run. The user can lift a hold for one run at preflight, never
@@ -1250,6 +1250,30 @@ per-project install and the shared scripts are recorded under Architecture.
       - **The revert command names this run's last merge**, which need not be what turned `main` red.
         It is given on a red `main`, if the run has merged anything, and on a failed release or
         deploy, never for two parks or a refused merge.
+    - **The grant and holds** (built 2026-12-27, skills#267): `deliver.mjs grant` answers `land` for
+      one pull request at one full sha, and changes nothing. It says granted or held; anything the
+      grant does not cover is an error, so nothing can pass for a yes. `land` asks once it has read
+      the pull request and again right before the merge, which it pins with `--match-head-commit`.
+      Settled while building it:
+      - **The files come from REST**, since GraphQL gives a renamed file only its new path. GitHub lists
+        at most 3000; a pull request whose count does not match is held. The files are read before the
+        head, so a head that still matches is the one they belong to.
+      - **A run's own limits go beyond the four kinds #260 names** (the delivery settings, the guard,
+        its settings, and the files that register hooks). `deliver` and `land` apply the limits, and
+        the merging guide narrows the grant, so a run could loosen itself through any of them. They are
+        in the script, not in the settings, and preflight forecasts one only where a ticket names its
+        path: their words (`settings`, `guard`) are in too many tickets.
+      - **`held` works out its reason from the files**, as `merged` takes its commit from GitHub. The agent
+        gives one only when the merging guide leaves a pull request to the user.
+      - **A pull request counts as the run's own** when the account the run works as opened it, for a
+        ticket on the list, after the run started that ticket. That is checked again for each grant,
+        since its base, body and state can change. It leaves out Dependabot without naming it. The same
+        account opening one for that ticket in another session cannot be told apart.
+      - **The helper runs from the checkout**, which may be on the ticket's branch. A ticket that
+        changes `deliver.mjs` is then judged by its own version of it. skills#269 has to run it from
+        `main`.
+      - **A subagent's merge is stopped by `land`'s text alone.** It carries the main session's id, so
+        the script cannot tell the two apart.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
       checkout the guard protects, as the options `plan` and `start` take. A run started from a
