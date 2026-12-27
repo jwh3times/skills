@@ -1115,7 +1115,7 @@ per-project install and the shared scripts are recorded under Architecture.
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
     the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
-    guard's part, skills#263, and preflight, skills#265). The user wants two
+    guard's part, skills#263, preflight, skills#265, and the outcomes, skills#266). The user wants two
     ways of working: gating every phase, as today, and handing over a planned batch that lands
     without them. The terms are in `GLOSSARY.md`. Two specs, the guard first, since it helps both
     ways of working.
@@ -1138,8 +1138,8 @@ per-project install and the shared scripts are recorded under Architecture.
     - **Every "stop and ask" becomes one of four outcomes.** Fix and record, when the problem is in
       the run's own PR and the ticket settles the answer. **Hold**, when the PR touches a path the
       repository reserves. **Park**, for a product decision, a step only the user can take, or a fix
-      that failed twice; dependents park too. **Halt**, on a red `main`, a failed release or deploy,
-      two parks in a row for unrelated reasons, or a refused merge. A halt notifies the user where
+      that failed twice; its dependents are set aside with it. **Halt**, on a red `main`, a failed
+      release or deploy, two parks in a row, each for its own reason, or a refused merge. A halt notifies the user where
       the harness can and gives the revert command; it never reverts, because a revert deploys
       again and does not undo a migration.
     - **Merges that deploy are allowed; listed paths are held.** Five consumers migrate a production
@@ -1168,8 +1168,8 @@ per-project install and the shared scripts are recorded under Architecture.
       the owning session's id, the start time, the repository, the `main` commit planned from, the
       tickets in order, the ones left out, the maintainer's answers, and both held-path lists with
       what was lifted (skills#265), so a change to the lists that lands during the run does not reach
-      it. Of a ticket's text it holds only the title: the rest is to be read again when the ticket
-      starts (skills#266). The guard finds and reads the record from files, with no git call, and
+      it. Of the owner's text it holds only the title: the rest is read again when the ticket
+      starts, and anyone else's text found then is kept, clipped, for the report (skills#266). The guard finds and reads the record from files, with no git call, and
       only when it is about to ask. The two scripts install apart, so each names the path, and
       `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard denies: for
       a record it cannot read, in every session, and for a call that names no session. Ending another
@@ -1211,6 +1211,29 @@ per-project install and the shared scripts are recorded under Architecture.
       - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
         `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
         the user answers, so there the reviewer in its `config.toml` is read as well.
+    - **Outcomes** (built 2026-12-27, skills#266): the agent reports what happened with
+      `deliver.mjs event`, one event at a time, and the answer is the next action, so no limit
+      depends on an agent counting. The events and actions are listed at the top of the script. A
+      move the rules don't allow is refused and changes nothing. Settled while building it:
+      - **GitHub's word, not the agent's.** `started` reads `main` and the ticket again, `opened` checks
+        that the pull request is open, from this repository, to `main` and for that ticket, and
+        `merged` takes the merge commit from GitHub. The rest is the agent's report.
+      - **A problem is what its name says**, since a script can't tell whether two red checks are one
+        problem. The names already fixed come back with each action, to be used again, and the limit
+        of five rounds catches one that is renamed.
+      - **Rounds count from the first fix, before the pull request too.** #260 counts those of the
+        pull request. One a subagent can't open would otherwise be sent back without end.
+      - **A second problem report before the fix is the same round.** Five rounds are allowed and a
+        problem left after the fifth parks, so a green fifth round lands.
+      - **Set aside is a parked ticket with `dependsOn`**, not a state of its own. A blocker the owner
+        adds during the run counts the same way when it is one the run parked or held.
+      - **A merged ticket is `landed` at once**, and the next one waits until its release and deploys are
+        reported good. `main` that is still running, or has no check yet, makes the next ticket wait.
+      - **A merge command denied while landing is a refused merge**, however it is reported. The ticket
+        goes back to `open`, and a halted run takes no more events, so nothing can offer the merge again.
+      - **The revert command names this run's last merge**, which need not be what turned `main` red.
+        It is given on a red `main` and a failed release or deploy, never for two parks or a refused
+        merge.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
       checkout the guard protects, as the options `plan` and `start` take. A run started from a

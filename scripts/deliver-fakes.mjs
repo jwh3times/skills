@@ -1,5 +1,6 @@
-// A GitHub held in memory for deliver.test.mjs: issues, open pull requests, the files under
-// docs/agents on `main`, and the checks on its newest commits.
+// A GitHub held in memory for deliver.test.mjs and deliver-outcomes.test.mjs: issues, pull requests,
+// the files under docs/agents on `main`, and the checks on its newest commits. It answers from the
+// objects it was given, so a test changes one of them to change what GitHub says next.
 
 export const REPO = "acme/widgets";
 export const OWNER = "acme";
@@ -46,9 +47,9 @@ export function issue(number, options = {}) {
     typename: "Issue",
     number,
     title: options.title ?? `Ticket ${number}`,
+    ...comment(body, { by, editedBy }),
     url: `https://github.com/${REPO}/issues/${number}`,
     state: options.state ?? "OPEN",
-    ...comment(body, { by, editedBy }),
     labels: { nodes: labels.map((name) => ({ name })) },
     assignees: { nodes: assignees.map((login) => ({ login })) },
     renames: { nodes: renamedBy === null ? [] : [{ actor: account(renamedBy) }] },
@@ -70,6 +71,19 @@ export const commit = (messageHeadline, checks, oid = MAIN) => ({
   oid,
   messageHeadline,
   statusCheckRollup: checks.length === 0 ? null : { state: "SUCCESS", contexts: { totalCount: checks.length, nodes: checks } },
+});
+
+// An open pull request from this repository to `main`, unless the options say otherwise.
+export const pull = (number, options = {}) => ({
+  number,
+  url: `https://github.com/${REPO}/pull/${number}`,
+  state: "OPEN",
+  isCrossRepository: false,
+  baseRefName: "main",
+  headRefName: "topic",
+  body: "",
+  mergeCommit: null,
+  ...options,
 });
 
 // `files` holds the files on `main` by name, null for one that is absent; `truncated` names those
@@ -115,9 +129,14 @@ export function fakeGitHub({
     },
     Pulls: ({ after }) => {
       const from = Number(after ?? 0);
-      const nodes = pulls.slice(from, from + pullsPerPage).map((pull) => ({ headRefName: "topic", body: "", ...pull }));
-      const pageInfo = { hasNextPage: from + pullsPerPage < pulls.length, endCursor: String(from + pullsPerPage) };
+      const open = pulls.map((entry) => pull(entry.number, entry)).filter((entry) => entry.state === "OPEN");
+      const nodes = open.slice(from, from + pullsPerPage);
+      const pageInfo = { hasNextPage: from + pullsPerPage < open.length, endCursor: String(from + pullsPerPage) };
       return { repository: { pullRequests: { pageInfo, nodes } } };
+    },
+    Pull: ({ number }) => {
+      const found = pulls.find((entry) => entry.number === number);
+      return { repository: { defaultBranchRef: { name: "main" }, pullRequest: found ? pull(number, found) : null } };
     },
     Issues: (_, query) => ({
       repository: Object.fromEntries(
