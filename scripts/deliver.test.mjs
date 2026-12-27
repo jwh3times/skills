@@ -261,7 +261,7 @@ test("the guard's denial gives the options plan and start take from it", () => {
 });
 
 test("bad arguments are refused", () => {
-  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, next, event, grant, report, end, status, prove-guard/);
+  for (const argv of [[], ["pause"]]) assert.throws(() => runCommand(argv), /plan, start, resume, next, event, grant, report, end, status, prove-guard/);
   withClone(({ clone, git, run }) => {
     assert.throws(() => run("start", "5", "--session"), /--session/);
     assert.throws(() => run("status", "--sesion", "x"), /--sesion/);

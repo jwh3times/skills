@@ -93,7 +93,8 @@ export const pull = (number, options = {}) => ({
 });
 
 // `files` holds the files on `main` by name, null for one that is absent; `truncated` names those
-// GitHub cuts short.
+// GitHub cuts short. `parents` holds the parents of a commit by its sha, null for one GitHub fails
+// to read, and `onMain` how `main` compares with a commit by its sha, "diverged" for any other.
 export function fakeGitHub({
   issues = [],
   pulls = [],
@@ -103,8 +104,10 @@ export function fakeGitHub({
   commentsPerPage = 100,
   pullsPerPage = 100,
   truncated = [],
+  parents = {},
+  onMain = {},
 } = {}) {
-  const present = Object.entries({ "merging.md": `# Merging\n\n${GRANT}\n`, ...files }).filter(([, text]) => text !== null);
+  const present = () => Object.entries({ "merging.md": `# Merging\n\n${GRANT}\n`, ...files }).filter(([, text]) => text !== null);
   const byNumber = new Map(issues.map((entry) => [entry.number, entry]));
   const page = (entry, from = 0) => ({
     pageInfo: { hasNextPage: from + commentsPerPage < entry.comments.length, endCursor: String(from + commentsPerPage) },
@@ -112,6 +115,8 @@ export function fakeGitHub({
   });
   const withState = ({ nodes }) => ({ nodes: nodes.map((ref) => ({ state: byNumber.get(ref.number)?.state ?? "OPEN", ...ref })) });
   const blob = ([name, text]) => ({ text, isTruncated: truncated.includes(name) });
+  // Only the fields the query asks for, as GitHub answers.
+  const asked = (node, query) => Object.fromEntries(Object.entries(node).filter(([field]) => new RegExp(`\\b${field}\\b`).test(query)));
   const answers = {
     Main: () => ({
       viewer: { login: viewer },
@@ -122,7 +127,7 @@ export function fakeGitHub({
           name: "main",
           target: {
             oid: commits[0].oid,
-            settings: { object: { entries: present.filter(([name]) => !name.includes("/")).map((file) => ({ name: file[0], object: blob(file) })) } },
+            settings: { object: { entries: present().filter(([name]) => !name.includes("/")).map((file) => ({ name: file[0], object: blob(file) })) } },
             history: { nodes: commits },
           },
         },
@@ -130,7 +135,7 @@ export function fakeGitHub({
     }),
     File: ({ expression }) => {
       // Only the commit that was planned from has the files.
-      const file = present.find(([name]) => expression === `${commits[0].oid}:${name}`);
+      const file = present().find(([name]) => expression === `${commits[0].oid}:${name}`);
       return { repository: { object: file ? blob(file) : null } };
     },
     Pulls: ({ after }) => {
@@ -140,14 +145,19 @@ export function fakeGitHub({
       const pageInfo = { hasNextPage: from + pullsPerPage < open.length, endCursor: String(from + pullsPerPage) };
       return { repository: { pullRequests: { pageInfo, nodes } } };
     },
+    // Newest first, whatever their state.
+    Recent: ({ after }, query) => {
+      const from = Number(after ?? 0);
+      const all = pulls.map((entry) => asked(pull(entry.number, entry), query)).sort((a, b) => b.number - a.number);
+      const pageInfo = { hasNextPage: from + pullsPerPage < all.length, endCursor: String(from + pullsPerPage) };
+      return { repository: { pullRequests: { pageInfo, nodes: all.slice(from, from + pullsPerPage) } } };
+    },
     Newest: () => ({ repository: { pullRequests: { nodes: pulls.map(({ number }) => ({ number })).sort((a, b) => b.number - a.number).slice(0, 1) } } }),
     Pull: ({ number }, query) => {
       const found = pulls.find((entry) => entry.number === number);
       const asker = /^\s*viewer \{ login \}/m.test(query) ? { viewer: { login: viewer } } : {};
       if (!found) return { ...asker, repository: { defaultBranchRef: { name: "main" }, pullRequest: null } };
-      // Only the fields the query asks for, as GitHub answers.
-      const fields = Object.entries(pull(number, found)).filter(([field]) => new RegExp(`\\b${field}\\b`).test(query));
-      const answer = Object.fromEntries(fields);
+      const answer = asked(pull(number, found), query);
       if (answer.mergeCommit && !/parents \{ totalCount \}/.test(query)) answer.mergeCommit = { oid: answer.mergeCommit.oid };
       return { ...asker, repository: { defaultBranchRef: { name: "main" }, pullRequest: answer } };
     },
@@ -166,9 +176,16 @@ export function fakeGitHub({
     if (`${variables.owner}/${variables.name}` !== REPO) throw new Error(`no repository ${variables.owner}/${variables.name}`);
     return answers[/^query (\w+)/.exec(query)[1]](variables, query);
   };
-  // A pull request's files, as REST gives them: a page at a time, a renamed one with both paths, and
-  // no more than 3000.
+  // What REST gives: a commit's parents, whether `main` holds a commit, and a pull request's files, a page
+  // at a time, a renamed one with both paths, and no more than 3000.
   graphql.rest = (endpoint) => {
+    const [, oid] = new RegExp(`^repos/${REPO}/git/commits/(\\w+)$`).exec(endpoint) ?? [];
+    if (oid) {
+      if (parents[oid] === null) throw new Error("Not Found");
+      return { sha: oid, parents: (parents[oid] ?? [headOf(1)]).map((sha) => ({ sha })) };
+    }
+    const [, compared] = new RegExp(`^repos/${REPO}/compare/main\\.\\.\\.(\\w+)\\?per_page=1$`).exec(endpoint) ?? [];
+    if (compared) return { status: onMain[compared] ?? "diverged" };
     const [, number, size, at] = new RegExp(`^repos/${REPO}/pulls/(\\d+)/files\\?per_page=(\\d+)&page=(\\d+)$`).exec(endpoint);
     const files = pulls.find((entry) => entry.number === Number(number)).files ?? [];
     if (at * size > 3000) throw new Error(`no page ${at}`);

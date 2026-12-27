@@ -1116,8 +1116,8 @@ per-project install and the shared scripts are recorded under Architecture.
       cannot report is freed by changing the ruleset on purpose, as with a renamed required job.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
     the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
-    guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, and the grant,
-    skills#267). The user wants two ways of working: gating every phase, as today, and handing over a
+    guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, the grant,
+    skills#267, and resuming, skills#268). The user wants two ways of working: gating every phase, as today, and handing over a
     planned batch that lands without them. The terms are in `GLOSSARY.md`. Two specs, the guard
     first, since it helps both ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
@@ -1169,7 +1169,8 @@ per-project install and the shared scripts are recorded under Architecture.
     - **The run record** (built 2026-12-25, skills#263) is `deliver/run.json` in the Git directory a
       clone's worktrees share, so a clone has one run at most and the record is never committed.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
-      the owning session's id, the start time, the repository, the `main` commit planned from, the
+      the owning session's id, the checkout the run works in, when it started and when it was last
+      written (skills#268), the repository, the `main` commit planned from, the
       tickets in order and where each stands, the ones left out, the specs they came from, every event
       reported, the parks in a row, why the run halted if it did, the maintainer's answers, both
       held-path lists with what was lifted (skills#265, skills#266) and the run's own limits
@@ -1297,6 +1298,40 @@ per-project install and the shared scripts are recorded under Architecture.
       - **The script does not stop a subagent's merge.** It carries the main session's id, so the
         script cannot tell the two apart. `land`'s text stops it, and Claude Code's permission
         classifier has refused such merges (Decision 12).
+    - **Resuming** (built 2026-12-27, skills#268): `deliver.mjs resume` makes the session that runs it
+      the owner, reads the unfinished tickets and the pull request under way again, corrects the
+      record, and gives the next action. It takes no ticket and no answer, so it can grant nothing
+      new. `/what-next` reads `status` and names `/deliver resume`. Settled while building it:
+      - **It refuses what preflight refuses about the session** (no guard seen, a mode that could
+        prompt, a hook missing in Codex), a merging guide that no longer allows runs, and any other
+        checkout than the run's while that one
+        exists, since the branch and uncommitted work are there. A dirty tree or companion is only
+        mentioned: an interrupted run leaves one.
+      - **Whose commit is on the branch is asked of the clone, not of GitHub's author names**: the
+        maintainer's account is the run's too, and any name can be written into a commit. A head
+        counts as the run's when its branch here holds it, when it was reported green, or when it
+        only merges `main` into such a commit, the shape `land` takes for a catch-up. Anything else
+        parks, the maintainer's own push from another machine included, and so does a head put back to
+        before the green one. A commit pulled into that branch before the resume cannot be told apart.
+        Commits here that the pull request lacks are mentioned: a fix may never have been pushed.
+      - **A pull request that was ready to land has its checks waited for again.** They, or its
+        comments, may have changed, and the old report of green is not relied on.
+      - **A pull request opened but never reported is looked for** among those opened since the ticket
+        started, so that no second one is opened, and one already merged is watched to the end. It counts
+        only by its branch (`<type>/<n>-...`): the maintainer's own, saying `Part of #<n>`, would
+        otherwise be taken for the run's. Any other open one for the ticket parks it. In the same way
+        a branch that was there before the ticket started is not offered as the run's work.
+      - **A waiting ticket is only looked up**, and left out when it was closed. Whether it is ready is
+        judged when it starts, or two that are not would halt the run on resuming.
+      - **A halted run is not resumed.** It stopped for the maintainer to look, so it is reported and
+        ended, and the rest takes a new run. One that ended has no record, so the answer is the same
+        as for a clone that never had one.
+      - **Only the run's own copy of the script resumes it.** Any other version refuses and names that
+        copy, since a new session knows only the one in the checkout.
+      - **The record cannot say whether a run is still going.** It says when it was last written, and
+        the user decides. Resuming one that is going takes it from its session, whose next report is
+        refused. Every change is refused when the record is no longer the one it was worked out from,
+        so a report still waiting on GitHub cannot take the run back.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
       checkout the guard protects, as the options `plan` and `start` take. A run started from a
