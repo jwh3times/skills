@@ -921,6 +921,16 @@ test("a run is refused until the merging guide holds the sentence that allows on
       `Never add "${GRANT}"`,
       `\`\`\`\nNot yet.\n\n${GRANT}\n\`\`\``,
       `<!-- Not yet. ${GRANT} -->`,
+      `<!--\nNot yet.\n\n${GRANT}\n-->`,
+      // Never closed, each runs to the end of the guide.
+      `<!--\nNot yet.\n\n${GRANT}`,
+      `<!-- One. --> <!--\nNot yet.\n\n${GRANT}`,
+      `\`\`\`\nNot yet.\n\n${GRANT}`,
+      `~~~text\nNot yet.\n\n${GRANT}`,
+      // Not the end of the block: another mark, fewer of them, or a word after them.
+      `~~~\n\`\`\`\n\n${GRANT}\n~~~`,
+      `\`\`\`\`\n\`\`\`\n\n${GRANT}\n\`\`\`\``,
+      `\`\`\`\n\`\`\`sh\n\n${GRANT}\n\`\`\``,
     ]) assert.deepEqual(allows(text), ["merging-guide"], text);
     for (const text of [
       GRANT,
@@ -929,7 +939,12 @@ test("a run is refused until the merging guide holds the sentence that allows on
       `Merge when green.\n\n**${GRANT}** It is new.`,
       GRANT.replace("covers the", "covers\n  the"),
       GRANT.replace("covers the", "covers\r\nthe"),
-      GRANT.replace("'", "’"),
+      GRANT.replaceAll("'", "’"),
+      `<!-- One. -->\n\n${GRANT}\n\n<!-- Two. -->`,
+      `\`\`\`sh\ngh pr merge\n\`\`\`\n\n~~~\nx\n~~~~\n\n${GRANT}`,
+      `\`\`\`html\n<!--\n\`\`\`\n\n${GRANT}`,
+      `<!--\n\`\`\`\n-->\n\n${GRANT}`,
+      `\`\`\`gh pr merge\`\`\` lands it.\n\n${GRANT}`,
     ]) assert.deepEqual(allows(text), [], text);
     assert.deepEqual(refused(guide(`# Merging\r\n\r\n${GRANT}\r\n`)), [], "Windows line ends");
     const [refusal] = guide(null).refusals;

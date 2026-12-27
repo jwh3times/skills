@@ -807,10 +807,29 @@ function hooksRefusal(cwd) {
 // repository's owner allows runs by writing this sentence, and without it none starts.
 const GRANT = "A delivery run's grant covers the pull requests it opens.";
 
+// Markdown without its comments and fenced code blocks. One that is never closed runs to the end, as
+// GitHub shows it, and a mark of one kind inside the other is only text.
+function shownText(markdown) {
+  let rest = markdown;
+  let shown = "";
+  for (;;) {
+    const comment = rest.indexOf("<!--");
+    const fence = /^ {0,3}(`{3,}(?![^\n]*`)|~{3,})[^\n]*/m.exec(rest);
+    if (comment < 0 && !fence) return shown + rest;
+    const inComment = comment >= 0 && (!fence || comment < fence.index);
+    const start = inComment ? comment : fence.index;
+    shown += rest.slice(0, start);
+    rest = rest.slice(start + (inComment ? 4 : fence[0].length));
+    const end = inComment ? /-->/.exec(rest) : new RegExp(`^ {0,3}${fence[1]}${fence[1][0]}*[ \\t]*$`, "m").exec(rest);
+    if (!end) return shown;
+    rest = rest.slice(end.index + end[0].length);
+  }
+}
+
 // Whether the guide says so as a sentence of its own, in any paragraph or bullet, however it is
 // wrapped. Quoted, inside a longer sentence, in a code block or in a comment, it says nothing.
 function allowsRuns(guide) {
-  const text = guide.replaceAll("\r\n", "\n").replace(/<!--[^]*?-->/g, "").replace(/^ {0,3}(`{3,}|~{3,})[^]*?^ {0,3}\1/gm, "");
+  const text = shownText(guide.replaceAll("\r\n", "\n"));
   return text.split(/\n[ \t]*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/).some((block) => {
     const said = block.replace(LIST_ITEM, "").trim().replace(/\s+/g, " ").replaceAll("’", "'");
     const at = said.indexOf(GRANT);
