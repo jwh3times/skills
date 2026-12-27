@@ -1168,9 +1168,9 @@ per-project install and the shared scripts are recorded under Architecture.
       `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
       the owning session's id, the start time, the repository, the `main` commit planned from, the
       tickets in order and where each stands, the ones left out, the specs they came from, every event
-      reported, the parks in a row, why the run halted if it did, the maintainer's answers, and both
-      held-path lists with what was lifted (skills#265, skills#266), so a change to the lists that
-      lands during the run does not reach it. Of the owner's text it holds only the title: the rest
+      reported, the parks in a row, why the run halted if it did, the maintainer's answers, both
+      held-path lists with what was lifted (skills#265, skills#266) and the run's own limits
+      (skills#267), so a change to any of them that lands during the run does not reach it. Of the owner's text it holds only the title: the rest
       is read again when the ticket starts and before each fix, and anyone else's text found then is
       kept, clipped, for the report (skills#266). The guard finds and reads the record from files,
       with no git call, and only when it is about to ask. The two scripts install apart, so each
@@ -1252,8 +1252,9 @@ per-project install and the shared scripts are recorded under Architecture.
         deploy, never for two parks or a refused merge.
     - **The grant and holds** (built 2026-12-27, skills#267): `deliver.mjs grant` answers `land` for
       one pull request at one full sha, and changes nothing. It says granted or held; anything the
-      grant does not cover is an error, so nothing can pass for a yes. `land` asks once it has read
-      the pull request and again right before the merge, which it pins with `--match-head-commit`.
+      grant does not cover, and any failure, is an error, so nothing can pass for a yes. `land` asks
+      once it has read the pull request and again right before the merge, which it pins with
+      `--match-head-commit`.
       Settled while building it:
       - **The files come from REST**, since GraphQL gives a renamed file only its new path. GitHub lists
         at most 3000; a pull request whose count does not match is held. The files are read before the
@@ -1262,16 +1263,24 @@ per-project install and the shared scripts are recorded under Architecture.
         its settings, and the files that register hooks). `deliver` and `land` apply the limits, and
         the merging guide narrows the grant, so a run could loosen itself through any of them. They are
         in the script, not in the settings, and preflight forecasts one only where a ticket names its
-        path: their words (`settings`, `guard`) are in too many tickets.
+        path: their words (`settings`, `guard`) are in too many tickets. An agent's or a skill's own
+        file can register hooks as well, and is not held: Claude Code takes a `deny` over any other
+        hook's answer ([hooks](https://code.claude.com/docs/en/hooks.md), read 2026-12-27), so no
+        added hook overrules the guard.
       - **`held` works out its reason from the files**, as `merged` takes its commit from GitHub. The agent
         gives one only when the merging guide leaves a pull request to the user.
       - **A pull request counts as the run's own** when the account the run works as opened it, for a
-        ticket on the list, after the run started that ticket. That is checked again for each grant,
-        since its base, body and state can change. It leaves out Dependabot without naming it. The same
-        account opening one for that ticket in another session cannot be told apart.
-      - **The helper runs from the checkout**, which may be on the ticket's branch. A ticket that
-        changes `deliver.mjs` is then judged by its own version of it. skills#269 has to run it from
-        `main`.
+        ticket on the list, and it was not among those open when the run started that ticket. That is
+        checked again for each grant, since its base, body and state can change. It leaves out
+        Dependabot without naming it. The same account opening one for that ticket in another session
+        cannot be told apart.
+      - **Only the head last reported green is granted.** `green` takes the sha whose checks passed and
+        confirms it with GitHub, and `land` reports a head its own catch-up made in the same way. So a
+        commit someone else pushes in between is refused, where before any head GitHub had at that
+        moment would have passed.
+      - **The run keeps the helper it started with**, copied beside the record. The checkout is often on
+        a ticket's branch, and a ticket that changes `deliver.mjs` would be judged by its own version
+        of it. skills#269 has to use that copy for every command after `start`.
       - **A subagent's merge is stopped by `land`'s text alone.** It carries the main session's id, so
         the script cannot tell the two apart.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no

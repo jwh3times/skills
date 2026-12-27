@@ -151,7 +151,19 @@ test("a start that fails with no run active gives the real error, and starts not
   });
 });
 
-test("the helper writes nothing but its own record", () => {
+test("a run keeps the helper it started with, so that no ticket's branch can change how it is judged", () => {
+  withClone(({ clone, run, start, record }) => {
+    const { helper: kept } = start("runner");
+    assert.equal(kept, path.join(path.dirname(record), "deliver.mjs"));
+    assert.ok(readFileSync(kept).equals(readFileSync(helper)));
+    const said = spawnSync(process.execPath, [kept, "status"], { cwd: clone, encoding: "utf8" });
+    assert.equal(JSON.parse(said.stdout).run.session, "runner");
+    run("end", "--session", "runner");
+    assert.equal(existsSync(kept), false);
+  });
+});
+
+test("the helper writes nothing but its own record and copy", () => {
   withClone(({ clone, run, start, plan, record }) => {
     assert.deepEqual([run("status").active, existsSync(path.dirname(record))], [false, false]);
     // A committed file with a new timestamp: git status would refresh the index over it.
@@ -167,7 +179,7 @@ test("the helper writes nothing but its own record", () => {
     assert.ok(readFileSync(path.join(clone, ".git", "index")).equals(index), "plan left the index alone");
     start("runner");
     assert.deepEqual(readdirSync(path.join(clone, ".git")).sort(), [...files, "deliver"].sort());
-    assert.deepEqual(readdirSync(path.dirname(record)), ["run.json"]);
+    assert.deepEqual(readdirSync(path.dirname(record)), ["deliver.mjs", "run.json"]);
     assert.deepEqual(readdirSync(clone), [".git", "a.txt"]);
   });
 });

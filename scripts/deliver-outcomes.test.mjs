@@ -41,7 +41,9 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
     const event = (name, ticket, ...options) => {
       // Tests that are about something else leave this answer out.
       const answered = !ASKED.includes(name) || options.includes("--merge-refused") ? [] : ["--merge-refused", "no"];
-      return run("event", name, "--session", "runner", ...(ticket === null ? [] : ["--ticket", ticket]), ...options, ...answered);
+      const pr = () => JSON.parse(readFileSync(record, "utf8")).tickets.find((entry) => entry.number === ticket)?.pr;
+      const at = name === "green" && !options.includes("--head") ? ["--head", headOf(pr() ?? prOf(ticket))] : [];
+      return run("event", name, "--session", "runner", ...(ticket === null ? [] : ["--ticket", ticket]), ...options, ...answered, ...at);
     };
     const stateOf = (number) => run("status").run.tickets.find((ticket) => ticket.number === number).state;
     // The steps of a ticket that goes well, up to the one named.
@@ -135,7 +137,7 @@ const MOVES = {
   implementing: ["opened", "problem", "park", "bump", "merge-refused", "main-red"],
   open: ["problem", "green", "park", "bump", "merge-refused", "main-red"],
   fixing: ["problem", "fixed", "park", "bump", "merge-refused", "main-red"],
-  landing: ["problem", "held", "merged", "park", "merge-refused", "bump", "main-red"],
+  landing: ["problem", "green", "held", "merged", "park", "merge-refused", "bump", "main-red"],
   merged: ["settled", "release-failed", "deploy-failed", "merge-refused", "main-red"],
   finished: ["merge-refused", "main-red"],
   halted: [],
@@ -180,7 +182,7 @@ for (const [stage, moves] of Object.entries(MOVES)) {
       }
       const offered = [...(run("next").next.then ?? [])].sort();
       assert.deepEqual(offered, stage === "finished" ? [] : [...moves].sort());
-      assert.deepEqual(readdirSync(path.dirname(record)), ["run.json"]);
+      assert.deepEqual(readdirSync(path.dirname(record)), ["deliver.mjs", "run.json"]);
     });
   });
 }
@@ -198,7 +200,7 @@ test("a pull request counts only when it is open, from here, to main, and names 
     assert.throws(open(42, { ...named, isCrossRepository: true }), /#42.*fork/);
     assert.throws(open(43, { ...named, baseRefName: "next" }), /#43.*next.*main/);
     assert.throws(open(44, { headRefName: "feat/41-widget", body: "Closes #41" }), /#44.*#4\b/);
-    for (const login of ["dependabot", "stranger"]) assert.throws(open(login.length, { ...named, author: { login } }), new RegExp(`#${login.length} was opened by ${login}`));
+    for (const [number, login] of [[47, "dependabot"], [48, "stranger"]]) assert.throws(open(number, { ...named, author: { login } }), new RegExp(`#${number} was opened by ${login}`));
     assert.throws(open(46, { ...named, author: null }), /#46 was opened by a deleted account/);
     for (const word of ["four", "4x"]) assert.throws(() => event("opened", 4, "--pr", word), new RegExp(word));
     assert.equal(stateOf(4), "implementing");
@@ -234,6 +236,7 @@ test("only the run's own session reports, about the ticket it is at, with the op
       ["opened", [], /--pr/],
       ["problem", [], /--problem/],
       ["problem", ["--problem", " "], /--problem/],
+      ["bump", ["--level", "minor", "--head", sha(1)], /--head/],
       ["park", ["--why", "decision"], /--text/],
       ["park", ["--why", "decision", "--text", " "], /--text/],
       ["park", ["--text", "x"], /--why/],
@@ -304,8 +307,9 @@ test("the grant covers the run's own pull request, once it is ready to land and 
     assert.throws(ask(...session, ...head), /--pr/);
     assert.throws(ask(...session, ...pr), /--head/);
     assert.throws(ask(...session, ...pr, "--head", "bbbbbbb"), /40-character/);
+    assert.throws(ask(...session, "--pr", "four", ...head), /--pr.*four/);
     assert.throws(ask("--session", "other", ...pr, ...head), /belongs to session runner/);
-    assert.throws(() => grant(4, null, sha(1)), /#40.*its head is b+40/);
+    assert.throws(() => grant(4, null, sha(1)), /#40 was last reported green at b+40/);
     world.pulls.push(pull(41, { headRefName: "feat/4-other" }));
     assert.throws(ask(...session, "--pr", 41, "--head", headOf(41)), /did not open pull request #41/);
     // What it was when the run opened it may have changed since.
@@ -320,7 +324,7 @@ test("the grant covers the run's own pull request, once it is ready to land and 
       const was = { ...mine };
       Object.assign(mine, change);
       assert.throws(() => grant(4), wanted);
-      Object.assign(mine, { author: { login: "acme" }, isCrossRepository: false, baseRefName: "main", state: "OPEN" }, was);
+      Object.assign(mine, was);
     }
     assert.equal(grant(4).granted, true);
     assert.equal(run("grant", ...session, "--pr", "#40", ...head).granted, true);
@@ -336,6 +340,45 @@ test("the grant covers the run's own pull request, once it is ready to land and 
     world.pulls[0].author = { login: "helper" };
     assert.deepEqual(step(event("opened", 4, "--pr", 40)), ["check", 4]);
   }, { viewer: "helper" });
+});
+
+test("a pull request that was open before the ticket was started is not the run's own", () => {
+  withRun([issue(4)], ({ world, event }) => {
+    world.pulls.push(pull(7));
+    event("started", 4);
+    world.pulls[0].body = "Part of #4";
+    assert.throws(() => event("opened", 4, "--pr", 7), /#7 was open before this run started #4/);
+    world.pulls.push(pull(8, { headRefName: "feat/4-widget" }));
+    assert.deepEqual(step(event("opened", 4, "--pr", 8)), ["check", 4]);
+  });
+});
+
+test("the grant covers only the head last reported green, which GitHub has to confirm", () => {
+  withRun([issue(4)], (kit) => {
+    const { world, run, event, upTo, grant } = kit;
+    upTo("opened", 4);
+    const green = (...options) => () => run("event", "green", "--session", "runner", "--ticket", 4, ...options);
+    assert.throws(green(), /green needs --head/);
+    assert.throws(green("--head", "bbbbbbb"), /40-character/);
+    assert.throws(green("--head", sha(1)), /#40.*its head is b+40/);
+    event("green", 4);
+    assert.equal(grant(4).granted, true);
+    // Someone pushes: the new head is on GitHub, and the run never saw its checks pass.
+    world.pulls[0].headRefOid = sha(2);
+    assert.throws(() => grant(4, null, sha(2)), /last reported green at b+40/);
+    assert.throws(() => grant(4), /its head is 0+2/);
+    // A catch-up made it, so the run reports it green in turn.
+    assert.deepEqual(step(event("green", 4, "--head", sha(2).toUpperCase())), ["land", 4]);
+    assert.deepEqual([grant(4, null, sha(2)).granted, grant(4, null, sha(2)).head], [true, sha(2)]);
+    // After a fix, the old one no longer counts either.
+    event("problem", 4, "--problem", "types");
+    event("fixed", 4, "--text", "x");
+    world.pulls[0].headRefOid = sha(3);
+    event("green", 4, "--head", sha(3));
+    assert.throws(() => grant(4, null, sha(2)), /last reported green at 0+3/);
+    world.pulls[0].author = { login: "stranger" };
+    assert.throws(green("--head", sha(3)), /#40 was opened by stranger/);
+  });
 });
 
 test("the grant ends with its ticket, and with the run", () => {

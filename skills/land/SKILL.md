@@ -52,28 +52,36 @@ the approval in step 1, never widen it.
 
 ### In a delivery run
 
-This part applies only when the installed `deliver` skill is landing a pull request its run opened.
-Starting that run was the user's approval, its **grant**, and stands in for the words above. The
-rest of this skill applies as written, with these differences:
+This part applies only when the installed `deliver` skill is landing a pull request that its delivery
+run opened. The delivery run's **grant** then takes the place of the user's words above, with nobody
+there to give any. The rest of this skill applies as written, with these differences:
 
-- **The run's helper confirms the grant** for the head being landed, once step 2 has read it and
-  again right before the merge (step 5):
+- **The delivery run's helper confirms the grant** for `headSha`, once step 2 has read it and again
+  right before the merge (step 5). Use the copy kept beside its record, which no ticket's branch can
+  have changed:
 
   ```bash
-  node .agents/skills/deliver/deliver.mjs grant --session <the run's session id> --pr <n> --head <headSha>
+  helper="$(git rev-parse --path-format=absolute --git-common-dir)/deliver/deliver.mjs"
+  node "$helper" grant --session <the delivery run's session id> --pr <n> --head <headSha>
   ```
 
-  Only `"granted": true` allows the merge. An `error` means the grant does not cover this PR, at this
-  head or at all.
-- **`"granted": false` means the PR is held**: it changes a path that waits for the user, and `text`
-  says which. Leave it open, and never merge it or catch it up. Once its checks have passed
-  (`ready`, or `behind`; step 4 waits for them), return the hold to the run. A PR that the `Guide`
-  leaves to the user is held the same way, with the `Guide`'s rule as the reason.
-- **Every place that says to stop or ask, in this skill or the `Guide`, returns its reason to the
-  run**, which picks the outcome. Nobody is there to answer, so don't wait and don't choose for them.
+  Only `"granted": true` allows the merge. On an `error`, don't merge: ask once more when a call to
+  GitHub failed, and otherwise return the error to the delivery run.
+- **`"granted": false` means the PR is held**, and `text` says why: it changes a path that waits for the
+  user, or its files could not all be read. Leave it open, and never merge it or catch it up. Once
+  its checks have passed (`ready`, or `behind`; step 4 waits for them), return the hold to the
+  delivery run. A PR that the `Guide` leaves to the user is held the same way, with the `Guide`'s
+  rule as the reason.
+- **The grant covers only the head last reported green.** When this skill's own catch-up or remedy
+  made a new one, report it once its checks have passed, before asking for the grant:
+  `node "$helper" event green --session <id> --ticket <its ticket> --head <headSha>`. Never report a
+  head someone else pushed: that one is returned to the delivery run.
+- **Every place that says to stop, to ask, or to report a failure or a finding, in this skill or the
+  `Guide`, returns its reason to the delivery run**, which picks the outcome. That includes a failed
+  release or deploy (steps 6 and 7). Don't wait for an answer, and don't choose one for the user.
 - **A merge the harness refuses is never tried again**, in any form. Return what it said.
-- **The merge stays with the session that owns the run**, never a subagent. The helper cannot tell
-  the two apart, because a subagent has the same session id.
+- **The merge stays with the session that owns the delivery run**, never a subagent. The helper cannot
+  tell the two apart, because a subagent has the same session id.
 - **No grant covers a Dependabot PR**, or one opened while landing another.
 
 ## 2. Read the PR
@@ -139,7 +147,7 @@ finished: read the job, as the `Guide` says, before waiting longer.
   real failure or unknown. Then act only on what the `Guide` says:
   - **known red:** the `Guide`'s remedy that `ci-triage` quotes (re-run the failed jobs, an empty
     commit, a comment) is applied once; then wait again.
-  - **every other class** stops the run: report the check, the failed step, the class and the
+  - **every other class** stops the landing: report the check, the failed step, the class and the
     lines that say why, from its diagnosis. A runner/infra red or a likely flake is not a remedy
     by itself: it gets a re-run only when the `Guide` names one for it, which makes it a known red.
 
@@ -186,7 +194,7 @@ Right before merging:
   approves; then read the PR again.
 - **The verdict is `ready` for the head being landed**, from a `land.mjs pr --expect-head <head>`
   run just now.
-- **In a delivery run, the grant covers that head** (step 1). Add `--match-head-commit <head>` to a
+- **In a delivery run, the grant is confirmed for that head** (step 1). Add `--match-head-commit <head>` to a
   `gh pr merge` command, so that nothing pushed since can merge.
 
 Run `Merge command` with the PR's number. With `Merge command: none`, the `Guide`'s procedure
