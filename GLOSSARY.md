@@ -29,8 +29,8 @@ that depend on it are **set aside**.
 _Avoid_: Skip, block, hold
 
 **Set aside**:
-To leave a ticket unstarted because one it depends on was parked or held. It does not count as a
-**park**.
+To leave a ticket because one it depends on was parked or held. Usually it was not started yet. It
+does not count as a **park**.
 _Avoid_: Park, skip, block
 
 **Halt**:

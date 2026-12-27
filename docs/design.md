@@ -1117,9 +1117,9 @@ per-project install and the shared scripts are recorded under Architecture.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
     the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
     guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, the grant,
-    skills#267, and resuming, skills#268). The user wants two ways of working: gating every phase, as today, and handing over a
-    planned batch that lands without them. The terms are in `GLOSSARY.md`. Two specs, the guard
-    first, since it helps both ways of working.
+    skills#267, and resuming, skills#268). The user wants two ways of working: gating every phase,
+    as today, and handing over a planned batch that lands without them. The terms are in
+    `GLOSSARY.md`. Two specs, the guard first, since it helps both ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
       by starting it, `/deliver <spec or tickets>`, and ends with it. Rejected: a repository setting
       or a session mode, either of which stays on after it is forgotten.
@@ -1294,40 +1294,48 @@ per-project install and the shared scripts are recorded under Architecture.
         could otherwise only be parked, with what depends on it set aside.
       - **The run keeps the helper it started with**, copied beside the record. The checkout is often on
         a ticket's branch, and a ticket that changes `deliver.mjs` would be judged by its own version
-        of it. Every command after `start` has to go through that copy.
+        of it. Every command after `start` has to go through that copy, except `status`, which only
+        reads, and `end --force`, which only clears.
       - **The script does not stop a subagent's merge.** It carries the main session's id, so the
         script cannot tell the two apart. `land`'s text stops it, and Claude Code's permission
         classifier has refused such merges (Decision 12).
     - **Resuming** (built 2026-12-27, skills#268): `deliver.mjs resume` makes the session that runs it
-      the owner, reads the unfinished tickets and the pull request under way again, corrects the
-      record, and gives the next action. It takes no ticket and no answer, so it can grant nothing
+      the owner, reads the tickets and their pull requests again, corrects the record, and gives the
+      next action. It takes no ticket and no answer, so it can grant nothing
       new. `/what-next` reads `status` and names `/deliver resume`. Settled while building it:
       - **It refuses what preflight refuses about the session** (no guard seen, a mode that could
         prompt, a hook missing in Codex), a merging guide that no longer allows runs, and any other
-        checkout than the run's while that one
-        exists, since the branch and uncommitted work are there. A dirty tree or companion is only
-        mentioned: an interrupted run leaves one.
+        checkout than the run's while that one exists, since the branch and uncommitted work are
+        there. A dirty tree or companion, or a red `main`, is only mentioned: an interrupted run
+        leaves the first, and the session looks into the second before it halts.
       - **Whose commit is on the branch is asked of the clone, not of GitHub's author names**: the
         maintainer's account is the run's too, and any name can be written into a commit. A head
-        counts as the run's when its branch here holds it, when it was reported green, or when it
-        only merges `main` into such a commit, the shape `land` takes for a catch-up. Anything else
-        parks, the maintainer's own push from another machine included, and so does a head put back to
-        before the green one. A commit pulled into that branch before the resume cannot be told apart.
-        Commits here that the pull request lacks are mentioned: a fix may never have been pushed.
+        counts as the run's when its branch here holds it, when it was the last one reported, or when
+        it only merges `main` into such a commit, the shape `land` takes for a catch-up. Anything
+        else parks, the maintainer's own push from another machine included, and so does a head put
+        back to before the last one reported.
+      - **Some pushes by the maintainer cannot be told apart**: one from this clone, one pulled into
+        the branch here, and a merge of `main` made on GitHub. They count as the run's, so the resume
+        says when the head is not the one last reported, and its checks have to pass again. Commits
+        here that the pull request lacks are mentioned too: a fix may never have been pushed.
       - **A pull request that was ready to land has its checks waited for again.** They, or its
-        comments, may have changed, and the old report of green is not relied on.
+        comments, may have changed, so the old report of green no longer lets it merge.
+      - **A held or parked ticket whose pull request was merged has landed.** Merging it is what a
+        hold waits for. Its release is watched before the next ticket starts, and the tickets set
+        aside with it wait to be started again.
       - **A pull request opened but never reported is looked for** among those opened since the ticket
         started, so that no second one is opened, and one already merged is watched to the end. It counts
         only by its branch (`<type>/<n>-...`): the maintainer's own, saying `Part of #<n>`, would
-        otherwise be taken for the run's. Any other open one for the ticket parks it. In the same way
-        a branch that was there before the ticket started is not offered as the run's work.
+        otherwise be taken for the run's. Any other open one for the ticket parks it, and any other
+        that was merged or closed since is mentioned. In the same way a branch that was there before
+        the ticket started is not offered as the run's work, unless it is the one checked out.
       - **A waiting ticket is only looked up**, and left out when it was closed. Whether it is ready is
         judged when it starts, or two that are not would halt the run on resuming.
       - **A halted run is not resumed.** It stopped for the maintainer to look, so it is reported and
         ended, and the rest takes a new run. One that ended has no record, so the answer is the same
         as for a clone that never had one.
-      - **Only the run's own copy of the script resumes it.** Any other version refuses and names that
-        copy, since a new session knows only the one in the checkout.
+      - **A run is resumed by the script it started with.** Any other version refuses and names the
+        run's own copy, since a new session knows only the one in the checkout.
       - **The record cannot say whether a run is still going.** It says when it was last written, and
         the user decides. Resuming one that is going takes it from its session, whose next report is
         refused. Every change is refused when the record is no longer the one it was worked out from,

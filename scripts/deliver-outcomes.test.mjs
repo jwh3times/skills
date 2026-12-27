@@ -1093,14 +1093,21 @@ test("the report says what became of every ticket, and what the run decided for 
 function interrupted(stage, fn, { issues = [issue(4), issue(5, { blockedBy: [4] }), issue(6)], ...options } = {}) {
   withRun(issues, (kit) => {
     const { base, clone, world, run, record } = kit;
-    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: clone, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const gitAt = (date, ...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+        cwd: clone,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, GIT_COMMITTER_DATE: date },
+      }).trim();
+    const git = (...args) => gitAt("2026-12-27T08:00:00Z", ...args);
     git("commit", "-q", "--allow-empty", "-m", "first");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     reach[stage](kit);
     const commitOn = (branch, date = "2026-12-27T08:00:00Z") => {
       if (git("branch", "--list", branch) === "") git("branch", branch, "main");
       git("switch", "-q", branch);
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", `on ${branch} at ${date}`], { cwd: clone, env: { ...process.env, GIT_COMMITTER_DATE: date } });
+      gitAt(date, "commit", "-q", "--allow-empty", "-m", `on ${branch} at ${date}`);
       return git("rev-parse", "HEAD");
     };
     const push = (branch = "feat/4-widget") => {
@@ -1197,13 +1204,24 @@ test("a pull request at a commit the run did not make parks its ticket", () => {
 
 test("a pull request at a commit the run made has its checks looked at again, whatever was reported before", () => {
   interrupted("open", ({ push, resume, git }) => {
-    push();
-    // Pushed before the last commit here was.
-    assert.deepEqual(resume().notes, []);
+    // The owner pushes as the same account, so a commit nobody reported is told.
+    const pushed = push();
+    const { notes } = resume();
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], new RegExp(`#40 is at ${pushed}, and this run last reported ${headOf(40)}`));
     git("commit", "-q", "--allow-empty", "-m", "not pushed yet");
     const resumed = resume();
     assert.deepEqual(step(resumed), ["check", 4]);
     assert.match(resumed.notes.join(), /feat\/4-widget here holds commits that pull request #40 does not/);
+  });
+  // The same when GitHub merged main into the branch since, a commit that is not here.
+  interrupted("open", ({ world, push, resume, git }) => {
+    Object.assign(world.parents, { [sha(72)]: [push(), sha(73)] });
+    world.onMain[sha(73)] = "behind";
+    world.pulls[0].headRefOid = sha(72);
+    assert.doesNotMatch(resume().notes.join(), /holds commits/);
+    git("commit", "-q", "--allow-empty", "-m", "not pushed yet");
+    assert.match(resume().notes.join(), /holds commits that pull request #40 does not/);
   });
   // Put back to a commit from before the one that was green, which is on the branch here as well.
   interrupted("open", ({ world, push, event, resume, ticketOf }) => {
@@ -1217,7 +1235,7 @@ test("a pull request at a commit the run made has its checks looked at again, wh
   interrupted("landing", ({ run, push, resume, ticketOf }) => {
     // Nothing is known of this head here but that the run reported it green.
     const resumed = resume();
-    assert.deepEqual([step(resumed), ticketOf(4).state], [["check", 4], "open"]);
+    assert.deepEqual([step(resumed), ticketOf(4).state, resumed.notes], [["check", 4], "open", []]);
     assert.match(resumed.changes[0], /#4 .*checks.*#40/);
     assert.throws(() => run("grant", "--session", "second", "--pr", 40, "--head", headOf(40)), /#4 is open/);
     const pushed = push();
@@ -1279,10 +1297,11 @@ test("a ticket that was being implemented goes on from its branch", () => {
     assert.equal(run("next").next.branch, "fix/4-widget");
   });
   interrupted("implementing", ({ git, commitOn, resume }) => {
-    commitOn("feat/4-new", "2026-12-27T08:30:00Z");
+    commitOn("feat/4-new", "2026-12-26T08:30:00Z");
     commitOn("feat/4-old", "2026-12-20T08:00:00Z");
-    commitOn("feat/41-other", "2026-12-27T08:45:00Z");
+    commitOn("feat/41-other", "2026-12-26T08:45:00Z");
     git("switch", "-q", "main");
+    // Its commit is main's, and newer than the others.
     git("branch", "feat/4-merged-already");
     assert.equal(resume().next.branch, "feat/4-new", "the newest with work of its own");
     git("switch", "-q", "feat/4-old");
@@ -1349,7 +1368,8 @@ test("only the run's own pull request is taken up", () => {
     world.pulls.push(pull(30, { headRefName: "feat/4-before", state: "CLOSED" }));
     event("started", 4);
     world.pulls.push(pull(41, { headRefName: "feat/6-other", state: "CLOSED" }), pull(43, { headRefName: "feat/4-theirs", author: { login: "stranger" }, ...MERGED }));
-    assert.deepEqual([resume().next.action, resume().next.pr], ["implement", undefined]);
+    const { next, notes } = resume();
+    assert.deepEqual([next.action, next.pr, notes], ["implement", undefined, []]);
   });
   // It is found however many were opened since.
   interrupted("implementing", ({ world, push, resume }) => {
@@ -1362,14 +1382,16 @@ test("only the run's own pull request is taken up", () => {
   const theirs = { headRefName: "docs/notes", body: "Part of #4" };
   interrupted("implementing", ({ world, commitOn, resume, ticketOf }) => {
     world.pulls.push(pull(41, { ...theirs, headRefOid: commitOn("docs/notes") }));
-    resume();
+    assert.deepEqual(resume().notes, []);
     assert.deepEqual([ticketOf(4).why, ticketOf(4).pr], ["not-ready", undefined]);
     assert.match(ticketOf(4).reason, /open pull request: #41/);
   });
   interrupted("implementing", ({ world, commitOn, resume }) => {
     commitOn("feat/4-widget");
-    world.pulls.push(pull(41, { ...theirs, ...MERGED }));
-    assert.deepEqual([resume().next.action, resume().next.branch], ["implement", "feat/4-widget"]);
+    world.pulls.push(pull(41, { ...theirs, ...MERGED }), pull(42, { ...theirs, state: "CLOSED" }));
+    const { next, notes } = resume();
+    assert.deepEqual([next.action, next.branch, notes.length], ["implement", "feat/4-widget", 2]);
+    assert.match(notes.join(), /#42 names #4 and was closed.*#41 names #4 and was merged/s);
   });
   // A second open one could be anybody's work.
   interrupted("open", ({ world, push, resume, ticketOf }) => {
@@ -1388,7 +1410,7 @@ test("a resumed run reads every unfinished ticket again", () => {
     assert.deepEqual([step(resumed), ticketOf(4).state, ticketOf(6).state], [["start", 5], "left out", "left out"]);
     assert.deepEqual(resumed.changes.map((change) => /#\d+/.exec(change)[0]), ["#4", "#6"]);
     assert.deepEqual(run("report").resumed[0].changes, resumed.changes);
-    for (const number of [4, 6]) assert.match(ticketOf(number).reason, /closed/);
+    assert.deepEqual([4, 6].map((number) => ticketOf(number).reason), ["it was closed while the run was down", "it was closed before the run reached it"]);
   });
   // Its pull request is not to be merged for a ticket nobody wants any more.
   interrupted("open", ({ world, push, resume, ticketOf }) => {
@@ -1409,7 +1431,7 @@ test("a resumed run reads every unfinished ticket again", () => {
     event("problem", 4, "--problem", "types");
     world.issues[0].state = "CLOSED";
     assert.deepEqual(step(resume()), ["start", 5], "a problem of a ticket that is left out waits for no fix");
-    assert.deepEqual(run("report").leftOut.map((entry) => entry.number), [4]);
+    assert.deepEqual(run("report").leftOut.map((entry) => [entry.number, entry.problems]), [[4, ["types"]]]);
   });
   // One that waits is judged when it starts, so two of them cannot halt the run here.
   interrupted("waiting", ({ world, resume, stateOf }) => {
@@ -1432,12 +1454,58 @@ test("a resumed run reads every unfinished ticket again", () => {
 test("a ticket under way is set aside when the owner made it wait for one the run parked", () => {
   interrupted("waiting", ({ world, park, event, resume, ticketOf, run }) => {
     park(4);
+    assert.equal(ticketOf(7).state, "waiting");
     event("started", 6);
     event("problem", 6, "--problem", "types");
     world.issues[1].blockedBy.nodes.push({ number: 4, repository: { nameWithOwner: REPO } });
     const resumed = resume();
     assert.deepEqual([step(resumed), ticketOf(6).why, ticketOf(6).dependsOn], [["finish", undefined], "set-aside", 4]);
-    assert.deepEqual(run("report").setAside.map((entry) => entry.number), [6]);
+    assert.deepEqual(run("report").setAside.map((entry) => [entry.number, entry.problems]), [[6, ["types"]], [7, undefined]]);
+  }, { issues: [issue(4), issue(6), issue(7, { blockedBy: [6] })] });
+});
+
+test("a held or parked ticket whose pull request was merged while the run was down has landed", () => {
+  interrupted("waiting", ({ world, hold, upTo, resume, run, ticketOf, event }) => {
+    hold(4);
+    event("started", 6);
+    assert.deepEqual([ticketOf(5).why, ticketOf(7).why], ["set-aside", "set-aside"]);
+    // Still open, it is still held.
+    assert.deepEqual([resume("runner").changes, ticketOf(4).state], [[], "held"]);
+    Object.assign(world.pulls[0], MERGED);
+    world.issues[0].state = "CLOSED";
+    const resumed = resume("runner");
+    assert.deepEqual(resumed.changes, ["#4 has landed: pull request #40 was merged", "#5 is no longer set aside", "#7 is no longer set aside"]);
+    assert.deepEqual(step(resumed), ["watch", 4]);
+    // The one under way goes on once that merge is known to be good.
+    assert.deepEqual(step(event("settled", 4)), ["implement", 6]);
+    event("park", 6, "--why", "decision", "--text", "x");
+    assert.deepEqual([step(upTo("settled", 5)), run("report").held, run("report").setAside], [["start", 7], [], []]);
+  }, { issues: [issue(4), issue(6), issue(5, { blockedBy: [4] }), issue(7, { blockedBy: [5] })] });
+  interrupted("fixing", ({ world, event, resume, run, ticketOf }) => {
+    event("park", 4, "--why", "decision", "--text", "x");
+    Object.assign(world.pulls[0], { ...MERGED, baseRefName: "next" });
+    assert.deepEqual([resume("runner").changes, ticketOf(4).state], [[], "parked"], "it went somewhere else");
+    world.pulls[0].baseRefName = "main";
+    assert.deepEqual(step(resume("runner")), ["watch", 4]);
+    assert.deepEqual(run("report").landed[0].problems, ["types"]);
+    // A failed release is blamed on the merge it is of.
+    const { lastMerge } = event("release-failed", 4, "--text", "x").next;
+    assert.deepEqual([lastMerge.ticket, lastMerge.mergeCommit], [4, sha(4)]);
+  });
+  // Set aside for one of two: the other still keeps it.
+  interrupted("waiting", ({ world, hold, resume, ticketOf }) => {
+    hold(4);
+    hold(6);
+    Object.assign(world.pulls[0], MERGED);
+    assert.deepEqual([resume().changes.length, ticketOf(5).dependsOn], [1, 6]);
+  }, { issues: [issue(4), issue(6), issue(5, { blockedBy: [4, 6] })] });
+  // Two merges to watch: the one that fails is named, not the last.
+  interrupted("waiting", ({ world, hold, upTo, resume, event }) => {
+    hold(4);
+    upTo("opened", 6);
+    for (const [at, number] of [[0, 4], [1, 6]]) Object.assign(world.pulls[at], { ...MERGED, mergeCommit: { oid: sha(number), parents: { totalCount: 2 } } });
+    assert.deepEqual(step(resume("runner")), ["watch", 4]);
+    assert.equal(event("deploy-failed", 4, "--text", "x").next.lastMerge.ticket, 4);
   }, { issues: [issue(4), issue(6)] });
 });
 
@@ -1450,13 +1518,17 @@ test("two parks in a row halt a run that is being resumed too, and a landing bet
     assert.deepEqual([next.action, next.why], ["halt", "two-parks"]);
     assert.equal(run("report").neverStarted.length, 1);
   }, { issues: [issue(4), issue(6), issue(7)] });
-  interrupted("open", ({ world, resume, run }) => {
-    world.pulls[0].state = "CLOSED";
-    resume();
-    run("event", "started", "--session", "second", "--ticket", 6);
-    const parked = run("event", "park", "--session", "second", "--ticket", 6, "--why", "decision", "--text", "x", "--merge-refused", "no");
-    assert.deepEqual([parked.next.action, parked.next.why], ["halt", "two-parks"], "the park made on resuming counts");
-  });
+  for (const spoil of [(world) => (world.pulls[0].state = "CLOSED"), (world) => (world.issues[0].labels.nodes = [])]) {
+    interrupted("open", ({ world, push, resume, run, ticketOf }) => {
+      push();
+      spoil(world);
+      resume();
+      assert.equal(ticketOf(4).state, "parked");
+      run("event", "started", "--session", "second", "--ticket", 6);
+      const parked = run("event", "park", "--session", "second", "--ticket", 6, "--why", "decision", "--text", "x", "--merge-refused", "no");
+      assert.deepEqual([parked.next.action, parked.next.why], ["halt", "two-parks"], "the park made on resuming counts");
+    });
+  }
   interrupted("waiting", ({ world, park, upTo, resume, run }) => {
     park(4);
     upTo("opened", 6);
@@ -1533,11 +1605,12 @@ test("a run is resumed only where a run could start: guarded, with no prompts, a
     assert.equal(resume().resumed, true);
   });
   // A checkout that is gone holds nothing to go back to, even when its folder is left.
-  interrupted("implementing", ({ base, resume, record }) => {
+  interrupted("implementing", ({ base, clone, resume, record }) => {
     for (const name of ["gone", "left"]) {
       if (name === "left") mkdirSync(path.join(base, name));
       writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), checkout: path.join(base, name) }));
-      assert.equal(resume().resumed, true, name);
+      // From then on the run works here.
+      assert.equal(realpathSync.native(resume().run.checkout), clone, name);
     }
   });
   // The owner took back that runs may merge here.
@@ -1611,6 +1684,17 @@ test("unfinished work in the checkout does not stop a resume, and is mentioned",
     assert.equal(git("status", "--porcelain"), "");
     assert.match(resume().notes.join(), /companion at private\/ has uncommitted changes/);
   }, { files: { "delivery.md": "## Held paths\n\nnone\n\n## Always held paths\n\nnone\n", "workspace.md": "## Private companion\n\n`private/`\n" } });
+});
+
+test("a red main is mentioned", () => {
+  interrupted("implementing", ({ world, resume }) => {
+    world.commits.unshift(commit("Merge pull request #2", [check("test", null)], sha(90)));
+    assert.deepEqual(resume().notes, [], "one still running is no news");
+    world.commits.unshift(commit("Merge pull request #3", [check("test", "FAILURE")], sha(91)));
+    const { notes } = resume();
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /main is red: test.*main-red/);
+  });
 });
 
 test("a resume that fails part of the way changes nothing", () => {
