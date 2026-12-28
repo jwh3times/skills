@@ -977,6 +977,10 @@ per-project install and the shared scripts are recorded under Architecture.
       `PreToolUse` entry for `Bash|apply_patch`. The command finds the checkout root with
       `git rev-parse --show-toplevel` and passes `--codex` so Windows uses the PowerShell parser
       while Claude Code keeps its Bash parser. The post-edit NUL check stays in Claude Code.
+      Sync repairs only standalone guard commands. A project command that chains the guard
+      with another command stays intact. The guard checks the proposed JSON before an edit
+      and denies removal or alteration of its generated registration. Other hooks in the
+      same file remain editable.
       The production-confirmation hook in valleys-at-ashebrook-hoa stays separate.
 
 14. **Phase 4: tests proven, reds read, records audited, every agent on the caller's model**
