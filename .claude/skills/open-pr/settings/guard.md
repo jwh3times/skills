@@ -71,8 +71,8 @@ take `active` as `true`: a wrong denial parks a ticket, and a wrong prompt stall
 ## Ask commands
 
 - **Read by:** `scripts/guard.mjs`
-- **Value:** `none`, or rules for commands that run only on the user's say-so each time, matched as
-  `Deny commands` are. A match asks the user, showing the reason.
+- **Value:** `none`, or rules matched like `Deny commands`. A match returns `ask` with the reason.
+  Claude Code prompts the user. Codex lets the command through. Both deny it in a delivery run.
 - **Default:** none.
 - **Discover:** the commands `docs/agents/workspace.md` and the README say need care rather than
   never running (a push to a linked remote database, a stack stopped in a way that loses data).
@@ -80,12 +80,13 @@ take `active` as `true`: a wrong denial parks a ticket, and a wrong prompt stall
 ## Protected paths
 
 - **Read by:** `scripts/guard.mjs`
-- **Value:** `none`, or rules for paths that are never deleted or overwritten without the user's
-  word. A regex is matched against the path relative to the repository root, with forward slashes
-  (a folder also with a trailing `/`), case-insensitively on Windows. The guard asks before a Write
-  that replaces such a file, and before a command that removes, moves or writes one: `rm`, `mv`,
-  `cp`, `tee`, `git rm`, `Remove-Item`, `Copy-Item`, `Set-Content`, `Out-File` and the like, and
-  a `>` or `>>` redirect. A removal also asks when it takes a protected path with it: the
+- **Value:** `none`, or rules for paths where a deletion or overwrite triggers the same `ask`
+  decision as `Ask commands`. A regex is matched against the path relative to the repository root,
+  with forward slashes (a folder also with a trailing `/`), case-insensitively on Windows.
+  The guard asks before a Write that replaces such a file and before a command that removes,
+  moves or writes one. This includes `rm`, `mv`, `cp`, `tee`, `git rm`, `Remove-Item`, `Copy-Item`,
+  `Set-Content`, `Out-File` and `>` or `>>` redirects.
+  A removal also asks when it takes a protected path with it: the
   repository root or a folder above it, and a folder an anchored rule's literal start lies inside
   (`rm -rf docs` for `^docs/agents/x$`); an unanchored rule is checked only against the path
   named. In a Codex patch, deletes, moves and overwrites count as whole-file writes. Edits in place pass.
