@@ -2,7 +2,7 @@
 // time, and answers with the next action. Starting and ending a run is in deliver.test.mjs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -1917,10 +1917,64 @@ test("the skill says what to do at every action, and reports with the events and
   });
 });
 
-test("every file of its own the skill points to is there", () => {
-  const files = [...readSkill("SKILL.md").matchAll(/\.agents\/skills\/deliver\/([\w./-]+\w)/g)].map((match) => match[1]);
-  assert.ok(files.includes("briefs.md"));
-  for (const file of files) assert.ok(readSkill(file), file);
+// Makes calls the way the skill writes them, each on the same fresh run, and gives what was refused.
+function withCalls(fn) {
+  withRun([issue(4)], ({ run, record }) => {
+    const fresh = readFileSync(record, "utf8");
+    fn((...argv) => {
+      try {
+        run(...argv);
+        return "";
+      } catch (error) {
+        return `${error.code ?? ""} ${error.message}`;
+      } finally {
+        mkdirSync(path.dirname(record), { recursive: true });
+        writeFileSync(record, fresh);
+      }
+    });
+  });
+}
+
+// What is written as one command, with a stand-in for each value.
+const words = (command) => command.replace(/<[^>]*>|"[^"]*"/g, "x").trim().split(/\s+/);
+
+test("the skill gives each event only options it takes", () => {
+  const written = [...readSkill("SKILL.md").matchAll(/`event ([a-z-]+ --[^`]+)`/g)].map((match) => words(match[1]));
+  assert.ok(written.length > 10);
+  withCalls((refusal) => {
+    for (const [name, ...options] of written) {
+      const ticket = name === "main-red" ? [] : ["--ticket", 4];
+      assert.doesNotMatch(refusal("event", name, "--session", "runner", ...ticket, ...options), /does not take|ERR_PARSE_ARGS|event takes one of/, [name, ...options].join(" "));
+    }
+  });
+});
+
+test("the skill names the events that have to say whether a merge was refused", () => {
+  const [sentence] = /^`event [^]*?also need `--merge-refused yes\|no`/m.exec(readSkill("SKILL.md"));
+  withCalls((refusal) => {
+    const events = /takes one of: (.+)$/.exec(refusal("event", "nothing", "--session", "runner"))[1].split(", ");
+    const asked = events.filter((name) => refusal("event", name, "--session", "runner", "--ticket", 4).includes("--merge-refused"));
+    assert.deepEqual([...sentence.matchAll(/`event ([a-z-]+)`/g)].map((match) => match[1]).sort(), asked.sort());
+  });
+});
+
+test("every command the skill and its briefs give is one the script takes", () => {
+  withCalls((refusal) => {
+    for (const file of ["SKILL.md", "briefs.md"]) {
+      const text = readSkill(file).replaceAll("<session options>", "--session <id> --permission-mode <mode> --guarded <folder>");
+      const written = [...text.matchAll(/(?:deliver\.mjs|node <helper>) ([a-z-]+[^`\n]*)/g)].map((match) => words(match[1]));
+      assert.ok(written.some(([name]) => name === "prove-guard" || name === "end"), file);
+      for (const argv of written) assert.doesNotMatch(refusal(...argv), /Expected one of|ERR_PARSE_ARGS/, `${file}: ${argv.join(" ")}`);
+    }
+  });
+});
+
+test("every installed file the skill and its briefs point to is there", () => {
+  for (const file of ["SKILL.md", "briefs.md"]) {
+    const files = [...readSkill(file).matchAll(/\.agents\/skills\/[\w./-]+\w/g)].map((match) => match[0]);
+    assert.ok(files.length > 2, file);
+    for (const named of files) assert.ok(existsSync(path.join(import.meta.dirname, "..", named)), `${file}: ${named}`);
+  }
 });
 
 test("only the user can start the skill, in either harness", () => {

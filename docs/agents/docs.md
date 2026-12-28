@@ -53,7 +53,8 @@
 ## Drift probes
 
 - Published skills: `skills/*/SKILL.md`, against the `README.md` table and install command and the
-  `docs/design.md` Status line.
+  `docs/design.md` Status line. A skill `AGENTS.md` keeps off the shared install list (`deliver`)
+  belongs in the table and the Status line, and not in the install command.
 - Canonical scripts: `ALWAYS_SCRIPTS` and `OPTIONAL_SCRIPTS` at the top of
   `scripts/consumer-drift.mjs`, against `AGENTS.md`, the `README.md` script table, the
   `shared-skills` block in `settings/agents-md.md`, and the list of shared scripts under

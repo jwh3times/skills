@@ -34,8 +34,8 @@ a reviewed repository's Node pin the Dependabot review's setup script lacks (#21
 ## Goal
 
 Publish the skills the user wrote — `open-pr`, `land`, `dependabot`, `end-session`, `handoff`,
-`lets-go`, `docs-updater`, `what-next`, `test-prover`, `ci-triage`, `records-audit` and `tldr` —
-from this one repository, installable into any repository. Installing adapts a skill to its
+`lets-go`, `docs-updater`, `what-next`, `test-prover`, `ci-triage`, `records-audit`, `deliver` and
+`tldr` — from this one repository, installable into any repository. Installing adapts a skill to its
 repository, but **by writing settings, not by editing the skill**: the skill body stays identical
 everywhere so fixes flow to every repository by re-running the install (see Install and update).
 
@@ -73,16 +73,20 @@ runs nothing at install. So every skill that reads settings opens with a step 0:
 
 The same step handles upgrades: a new skill version that adds a setting asks for only that one.
 When no user can confirm (running as a subagent, or in a non-interactive run), step 0 writes
-nothing: it stops and reports the missing settings to its caller. A skill invoked inline by another
-(handoff running end-session) still has the user, so it asks.
+nothing: it uses a value its caller passes on from the user, and if any is still missing, stops and
+reports the missing settings to that caller. A skill invoked inline by another (handoff running
+end-session) still has the user, so it asks. `deliver` has no such step: a run needs a clean
+checkout, so its preflight refuses or asks about what is missing, and writes no setting
+(Decision 18).
 
 **Settings format.** A repo settings file is Markdown with one `##` heading per setting, under the
 setting's fixed name; step 0 detects a missing setting by its missing heading. Hooks are
 `## Hook: <name>` sections listing steps. A skill's helper script never reads repo settings: the
-agent reads them and passes values as arguments (`handoff-map.mjs --key ApexRacers`). The shared
-scripts a repository copies run without an agent, so they read what they need themselves
-(`next-version.mjs` the `Version file`, `sync-agents.mjs` the `AGENTS.md blocks`). The machine
-config is a shell-style `KEY=value` file.
+agent reads them and passes values as arguments (`handoff-map.mjs --key ApexRacers`). The exception
+is `deliver.mjs`, which reads them from `main` itself, so an unmerged edit cannot loosen a run
+(Decision 18). The shared scripts a repository copies run without an agent, so they read what they
+need themselves (`next-version.mjs` the `Version file`, `sync-agents.mjs` the `AGENTS.md blocks`).
+The machine config is a shell-style `KEY=value` file.
 
 For independent releases in one repository, the root `Scheme` lists the products. The release
 scripts take `--product <slug>` and read release settings under `products/<slug>/docs/agents/`.
