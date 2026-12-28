@@ -481,8 +481,11 @@ test("Codex registration is checked, repaired beside other hooks and stable on t
     };
     assert.deepEqual(JSON.parse(fresh), { hooks: { PreToolUse: [guard] } });
     assert.deepEqual(check(), []);
-    const own = { type: "command", command: "node scripts/project.mjs" };
-    const other = { matcher: "Bash", hooks: [own] };
+    const own = { type: "command", command: "node .codex/scripts/guard.mjs" };
+    const other = { matcher: "Bash", hooks: [
+      { type: "command", command: "node scripts/guard.mjs.backup" },
+      { type: "command", command: "node my-scripts/guard.mjs" },
+    ] };
     const stale = { matcher: "Bash", hooks: [{ type: "command", command: "node scripts/guard.mjs" }, own] };
     const before = JSON.stringify({ hooks: { PreToolUse: [other, stale], PostToolUse: [other] } });
     write(root, file, before);
@@ -490,7 +493,12 @@ test("Codex registration is checked, repaired beside other hooks and stable on t
     assert.equal(read(root, file), before);
     syncMirrors(root);
     const fixed = read(root, file);
-    assert.deepEqual(JSON.parse(fixed), { hooks: { PreToolUse: [other, guard, other], PostToolUse: [other] } });
+    const kept = { matcher: "Bash", hooks: [own] };
+    assert.deepEqual(JSON.parse(fixed), { hooks: { PreToolUse: [other, guard, kept], PostToolUse: [other] } });
+    write(root, file, fixed.replace("Bash|apply_patch", "Bash"));
+    assert.deepEqual(check(), [file]);
+    syncMirrors(root);
+    assert.equal(read(root, file), fixed);
     assert.deepEqual(check(), []);
     syncMirrors(root);
     assert.equal(read(root, file), fixed);

@@ -1403,12 +1403,20 @@ function classifyPatch(command, options) {
     const file = header[2].trim();
     // A move removes the source and can overwrite the destination. Check each as a whole
     // file write. Only an in-place update gets to edit around protected content.
-    if (header[1] === "Update File" && !lines[i + 1]?.startsWith("*** Move to: ")) {
+    const inPlace = header[1] === "Update File" && !lines[i + 1]?.startsWith("*** Move to: ");
+    const input = { file_path: file };
+    if (inPlace) {
       const start = i + 1;
       while (i + 1 < lines.length && !lines[i + 1].startsWith("*** ")) i++;
-      findings.push(...classifyEdit("apply_patch", { file_path: file, lines: lines.slice(start, i + 1) }, options));
+      input.lines = lines.slice(start, i + 1);
     } else {
-      findings.push(...classifyEdit("Write", { file_path: file, content: "" }, options));
+      input.content = "";
+    }
+    try {
+      findings.push(...classifyEdit(inPlace ? "apply_patch" : "Write", input, options));
+    } catch (error) {
+      // A broken lock on one path must never discard a denial on another.
+      findings.push(finding("ask", "G", `Cannot check ${file}: ${error.message}`));
     }
   }
   return findings;
@@ -2026,20 +2034,19 @@ function judge(payload, ctx, post) {
       finding("warn", "W7", `\`${target}\` now holds a NUL byte (character ${at}), usually a mangled escape. Find it with \`grep -cP '\\x00' <file>\` and fix it before going on.`),
     ]);
   }
-  if (SHELL_TOOLS.has(tool)) {
+  const shell = SHELL_TOOLS.has(tool);
+  const patch = tool === "apply_patch";
+  if (shell || patch) {
     if (typeof input.command !== "string") return null;
-    const { settings, warnings } = loadSettings(ctx);
-    return decide([...warnings, ...classifyShell(payload, cwd, ctx, settings)]);
-  }
-  if (tool === "apply_patch" && typeof input.command === "string") {
-    const { settings, warnings } = loadSettings(ctx);
-    return decide([...warnings, ...classifyPatch(input.command, { cwd, ctx, settings })]);
-  }
-  if (EDIT_TOOLS.has(tool)) {
-    const { settings, warnings } = loadSettings(ctx);
-    return decide([...warnings, ...classifyEdit(tool, input, { cwd, ctx, settings })]);
-  }
-  return null;
+  } else if (!EDIT_TOOLS.has(tool)) return null;
+
+  const { settings, warnings } = loadSettings(ctx);
+  const options = { cwd, ctx, settings };
+  let findings;
+  if (shell) findings = classifyShell(payload, cwd, ctx, settings);
+  else if (patch) findings = classifyPatch(input.command, options);
+  else findings = classifyEdit(tool, input, options);
+  return decide([...warnings, ...findings]);
 }
 
 // --- Main ----------------------------------------------------------------------------------------

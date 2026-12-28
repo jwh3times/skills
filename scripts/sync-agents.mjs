@@ -356,7 +356,7 @@ const codexHooks = {
 const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-// A hook is managed here when its command or arguments name the guard script.
+// Claude Code also has older shell and exec forms with arguments in a separate array.
 function namesGuard(hook) {
   const parts = [hook?.command, ...(Array.isArray(hook?.args) ? hook.args : [])];
   return parts.some(
@@ -364,6 +364,12 @@ function namesGuard(hook) {
       typeof part === "string" &&
       part.replaceAll("\\", "/").includes(guardScript),
   );
+}
+
+// Only own the checkout's guard, never a project's similarly named script elsewhere.
+function namesCodexGuard(hook) {
+  const command = typeof hook?.command === "string" ? hook.command.replaceAll("\\", "/") : "";
+  return /^node\s+["']?(?:\$\(git rev-parse --show-toplevel\)\/|\.\/)?scripts\/guard\.mjs["']?(?:\s|$)/.test(command);
 }
 
 // JSON in the shape Prettier and Biome print it, so a consumer's formatter check passes on a file
@@ -441,10 +447,14 @@ export function formatWidth(root = defaultRoot) {
 // repository's formatter prints it (`formatJson`). When nothing changes, the text comes back as it
 // was, so a file formatted its own way is never rewritten.
 export function mergeClaudeSettings(raw, file = settingsTarget, { width = 80 } = {}) {
-  return mergeHooks(raw, file, managedHooks, width);
+  return mergeHooks(raw, file, width, managedHooks, namesGuard);
 }
 
-function mergeHooks(raw, file, registrations, width) {
+function mergeCodexSettings(raw, file, { width }) {
+  return mergeHooks(raw, file, width, codexHooks, namesCodexGuard);
+}
+
+function mergeHooks(raw, file, width, registrations, isManaged) {
   const text = raw === null ? null : normalizeNewlines(raw);
   let settings;
   try {
@@ -467,13 +477,13 @@ function mergeHooks(raw, file, registrations, width) {
     let placed = false;
     for (const entry of entries) {
       const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
-      if (!hooks.some(namesGuard)) {
+      if (!hooks.some(isManaged)) {
         merged.push(entry);
         continue;
       }
       if (!placed) merged.push(managed);
       placed = true;
-      const others = hooks.filter((hook) => !namesGuard(hook));
+      const others = hooks.filter((hook) => !isManaged(hook));
       if (others.length > 0) merged.push({ ...entry, hooks: others });
     }
     if (!placed) merged.push(managed);
@@ -583,10 +593,10 @@ export function buildMirrors(root = defaultRoot) {
 
   if (existsSync(path.join(root, guardScript))) {
     const width = formatWidth(root);
-    for (const [file, hooks] of [[settingsTarget, managedHooks], [codexTarget, codexHooks]]) {
+    for (const [file, merge] of [[settingsTarget, mergeClaudeSettings], [codexTarget, mergeCodexSettings]]) {
       const target = path.join(root, file);
       const raw = existsSync(target) ? readFileSync(target, "utf8") : null;
-      mirrors.set(file, mergeHooks(raw, file, hooks, width));
+      mirrors.set(file, merge(raw, file, { width }));
     }
   }
 

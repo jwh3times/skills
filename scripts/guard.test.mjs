@@ -223,6 +223,20 @@ test("Codex patches check every path including both ends of a rename", () => {
   assert.equal(patch(add.tool_input.command.replace("+hello", "+*** Delete File: .codex/agents/example.toml")), null);
 });
 
+test("Codex keeps a mirror denial when another path has an unreadable lock", () => {
+  const root = "/work/project";
+  const ctx = fakeCtx({
+    root, dirs: [`${root}/.git`],
+    files: { [`${root}/scripts/sync-agents.mjs`]: "", [`${root}/skills-lock.json`]: "{" },
+  });
+  const installed = "*** Delete File: .agents/skills/demo/SKILL.md";
+  const mirror = "*** Delete File: .claude/skills/demo/SKILL.md";
+  const patch = (...files) => codexCall(codexCalls.linux.edit, ctx, ["*** Begin Patch", ...files, "*** End Patch"].join("\n"));
+  assert.deepEqual(rules(patch(installed, mirror)), ["D1"]);
+  assert.deepEqual(rules(patch(mirror, installed)), ["D1"]);
+  assert.equal(outcome(patch(installed)), "ask");
+});
+
 // --- Tokenizer -----------------------------------------------------------------------------------
 
 test("the tokenizer splits on separators and newlines, and respects quotes", () => {
