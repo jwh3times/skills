@@ -2,7 +2,7 @@
 // time, and answers with the next action. Starting and ending a run is in deliver.test.mjs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -1887,4 +1887,97 @@ test("the record says when the run was last heard from", () => {
     run("event", "started", "--session", "runner", "--ticket", 4);
     assert.deepEqual([run("status").run.startedAt, run("status").run.updatedAt], ["2026-12-26T09:00:00.000Z", NOW]);
   });
+});
+
+// --- The skill ---------------------------------------------------------------------------------
+
+const readSkill = (file) => readFileSync(path.join(import.meta.dirname, "..", "skills", "deliver", file), "utf8").replaceAll("\r\n", "\n");
+
+test("the skill says what to do at every action, and reports with the events and reasons the script takes", () => {
+  const skill = readSkill("SKILL.md");
+  const sorted = (values) => [...new Set(values)].sort();
+  const named = (pattern) => sorted([...skill.matchAll(pattern)].map((match) => match[1]));
+  assert.deepEqual(named(/^### `([a-z-]+)`/gm), sorted(["start", "implement", "check", "fix", "land", "watch", "wait", "halt", "finish"]));
+  withRun([issue(4)], ({ run, event }) => {
+    const choices = (call) => {
+      try {
+        call();
+      } catch (error) {
+        return sorted(/takes one of: (.+)$/.exec(error.message)[1].split(", "));
+      }
+      return assert.fail("it was taken");
+    };
+    assert.deepEqual(named(/`event ([a-z-]+)/g), choices(() => run("event", "nothing", "--session", "runner")));
+    event("started", 4);
+    const values = (option) => sorted(named(new RegExp(`--${option} ([a-z|-]+)`, "g")).flatMap((value) => value.split("|")));
+    assert.deepEqual(values("why"), choices(() => event("park", 4, "--why", "nothing", "--text", "x")));
+    assert.deepEqual(values("level"), choices(() => event("bump", 4, "--level", "nothing")));
+    assert.deepEqual(values("how"), choices(() => event("comment", 4, "--url", "x", "--how", "nothing")));
+    assert.deepEqual(values("merge-refused"), choices(() => event("denied", 4, "--text", "x", "--merge-refused", "nothing")));
+  });
+});
+
+// Makes calls the way the skill writes them, each on the same fresh run, and gives what was refused.
+function withCalls(fn) {
+  withRun([issue(4)], ({ run, record }) => {
+    const fresh = readFileSync(record, "utf8");
+    fn((...argv) => {
+      try {
+        run(...argv);
+        return "";
+      } catch (error) {
+        return `${error.code ?? ""} ${error.message}`;
+      } finally {
+        mkdirSync(path.dirname(record), { recursive: true });
+        writeFileSync(record, fresh);
+      }
+    });
+  });
+}
+
+// What is written as one command, with a stand-in for each value.
+const words = (command) => command.replace(/<[^>]*>|"[^"]*"/g, "x").trim().split(/\s+/);
+
+test("the skill gives each event only options it takes", () => {
+  const written = [...readSkill("SKILL.md").matchAll(/`event ([a-z-]+ --[^`]+)`/g)].map((match) => words(match[1]));
+  assert.ok(written.length > 10);
+  withCalls((refusal) => {
+    for (const [name, ...options] of written) {
+      const ticket = name === "main-red" ? [] : ["--ticket", 4];
+      assert.doesNotMatch(refusal("event", name, "--session", "runner", ...ticket, ...options), /does not take|ERR_PARSE_ARGS|event takes one of/, [name, ...options].join(" "));
+    }
+  });
+});
+
+test("the skill names the events that have to say whether a merge was refused", () => {
+  const [sentence] = /^`event [^]*?also need `--merge-refused yes\|no`/m.exec(readSkill("SKILL.md"));
+  withCalls((refusal) => {
+    const events = /takes one of: (.+)$/.exec(refusal("event", "nothing", "--session", "runner"))[1].split(", ");
+    const asked = events.filter((name) => refusal("event", name, "--session", "runner", "--ticket", 4).includes("--merge-refused"));
+    assert.deepEqual([...sentence.matchAll(/`event ([a-z-]+)`/g)].map((match) => match[1]).sort(), asked.sort());
+  });
+});
+
+test("every command the skill and its briefs give is one the script takes", () => {
+  withCalls((refusal) => {
+    for (const file of ["SKILL.md", "briefs.md"]) {
+      const text = readSkill(file).replaceAll("<session options>", "--session <id> --permission-mode <mode> --guarded <folder>");
+      const written = [...text.matchAll(/(?:deliver\.mjs|node <helper>) ([a-z-]+[^`\n]*)/g)].map((match) => words(match[1]));
+      assert.ok(written.some(([name]) => name === "prove-guard" || name === "end"), file);
+      for (const argv of written) assert.doesNotMatch(refusal(...argv), /Expected one of|ERR_PARSE_ARGS/, `${file}: ${argv.join(" ")}`);
+    }
+  });
+});
+
+test("every installed file the skill and its briefs point to is there", () => {
+  for (const file of ["SKILL.md", "briefs.md"]) {
+    const files = [...readSkill(file).matchAll(/\.agents\/skills\/[\w./-]+\w/g)].map((match) => match[0]);
+    assert.ok(files.length > 2, file);
+    for (const named of files) assert.ok(existsSync(path.join(import.meta.dirname, "..", named)), `${file}: ${named}`);
+  }
+});
+
+test("only the user can start the skill, in either harness", () => {
+  assert.match(readSkill("SKILL.md").split("\n---\n")[0], /^disable-model-invocation: true$/m);
+  assert.match(readSkill("agents/openai.yaml"), /^policy:\n {2}allow_implicit_invocation: false$/m);
 });

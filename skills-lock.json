@@ -33,6 +33,11 @@
       "computedHash": "d40f025dc1b0f2020663260f38f2bcb8d6ed3523afb11e5fda624b01238677e8",
       "installMode": "copy"
     },
+    "deliver": {
+      "source": ".",
+      "sourceType": "local",
+      "computedHash": ""
+    },
     "dependabot": {
       "source": ".",
       "sourceType": "local",

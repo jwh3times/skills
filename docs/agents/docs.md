@@ -24,6 +24,8 @@
 - `skills/*/SKILL.md` — each skill's contract with the skills that call it (what one passes in, what
   the other returns or owes). **When:** a skill changes what it takes from or hands to another
   skill.
+- `skills/deliver/briefs.md` — what a delivery run tells its subagents, beside the steps in
+  `skills/deliver/SKILL.md`. **When:** what a run asks of a subagent, or takes back from one, changes.
 - `skills/handoff/machine-config.md` — how the Handoffs folder reaches a machine, and its machine
   label. **When:** a transport, a key or a reader of the machine config changes.
 - `skills/dependabot/resolution.md` — how a review reads each ecosystem's lockfile install (peers,
@@ -51,7 +53,8 @@
 ## Drift probes
 
 - Published skills: `skills/*/SKILL.md`, against the `README.md` table and install command and the
-  `docs/design.md` Status line.
+  `docs/design.md` Status line. A skill `AGENTS.md` keeps off the shared install list (`deliver`)
+  belongs in the table and the Status line, and not in the install command.
 - Canonical scripts: `ALWAYS_SCRIPTS` and `OPTIONAL_SCRIPTS` at the top of
   `scripts/consumer-drift.mjs`, against `AGENTS.md`, the `README.md` script table, the
   `shared-skills` block in `settings/agents-md.md`, and the list of shared scripts under

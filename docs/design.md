@@ -25,15 +25,17 @@ layout the same way.
 `tldr` written 2026-11-26 (Decision 16), with no settings topic, and joined the shared install
 command, which each consumer takes at its next refresh. By 2026-11-27 every consumer had
 `what-next`, `land`, `dependabot`, `test-prover`, `ci-triage` and `records-audit` (the
-`consumer-drift` report at `e8d3c96`). Which consumers are behind `main`, and on what, is work
+`consumer-drift` report at `e8d3c96`). `deliver` written 2026-12-27 (Decision 18, the
+`delivery.md` catalog) and installed here only: it joins the shared install command once a full run
+is proven in both harnesses (#270, #271). Which consumers are behind `main`, and on what, is work
 state: the `consumer-drift` issue lists it while any is behind (Decision 10's drift report), and
 a reviewed repository's Node pin the Dependabot review's setup script lacks (#214).
 
 ## Goal
 
 Publish the skills the user wrote — `open-pr`, `land`, `dependabot`, `end-session`, `handoff`,
-`lets-go`, `docs-updater`, `what-next`, `test-prover`, `ci-triage`, `records-audit` and `tldr` —
-from this one repository, installable into any repository. Installing adapts a skill to its
+`lets-go`, `docs-updater`, `what-next`, `test-prover`, `ci-triage`, `records-audit`, `deliver` and
+`tldr` — from this one repository, installable into any repository. Installing adapts a skill to its
 repository, but **by writing settings, not by editing the skill**: the skill body stays identical
 everywhere so fixes flow to every repository by re-running the install (see Install and update).
 
@@ -71,16 +73,20 @@ runs nothing at install. So every skill that reads settings opens with a step 0:
 
 The same step handles upgrades: a new skill version that adds a setting asks for only that one.
 When no user can confirm (running as a subagent, or in a non-interactive run), step 0 writes
-nothing: it stops and reports the missing settings to its caller. A skill invoked inline by another
-(handoff running end-session) still has the user, so it asks.
+nothing: it uses a value its caller passes on from the user, and if any is still missing, stops and
+reports the missing settings to that caller. A skill invoked inline by another (handoff running
+end-session) still has the user, so it asks. `deliver` has no such step: a run needs a clean
+checkout, so its preflight refuses or asks about what is missing, and writes no setting
+(Decision 18).
 
 **Settings format.** A repo settings file is Markdown with one `##` heading per setting, under the
 setting's fixed name; step 0 detects a missing setting by its missing heading. Hooks are
 `## Hook: <name>` sections listing steps. A skill's helper script never reads repo settings: the
-agent reads them and passes values as arguments (`handoff-map.mjs --key ApexRacers`). The shared
-scripts a repository copies run without an agent, so they read what they need themselves
-(`next-version.mjs` the `Version file`, `sync-agents.mjs` the `AGENTS.md blocks`). The machine
-config is a shell-style `KEY=value` file.
+agent reads them and passes values as arguments (`handoff-map.mjs --key ApexRacers`). The exception
+is `deliver.mjs`, which reads them from `main` itself, so an unmerged edit cannot loosen a run
+(Decision 18). The shared scripts a repository copies run without an agent, so they read what they
+need themselves (`next-version.mjs` the `Version file`, `sync-agents.mjs` the `AGENTS.md blocks`).
+The machine config is a shell-style `KEY=value` file.
 
 For independent releases in one repository, the root `Scheme` lists the products. The release
 scripts take `--product <slug>` and read release settings under `products/<slug>/docs/agents/`.
@@ -309,7 +315,7 @@ has a default, taken from the `dev-flow` topic, and its heading is written only 
 | Hook: review before PR | NC's trigger table; PG's impact flags feeding the PR body |
 | Hook: issue-linkage warnings | LB (board, Track/Gate, private-tracker leak), PG, NC (`Closes #N`) |
 
-### `docs/agents/merging.md` — read by `land`, and its `Guide` by `dependabot` and `ci-triage`
+### `docs/agents/merging.md` — read by `land`, and its `Guide` by `dependabot`, `ci-triage` and `deliver`
 
 As built (2026-11-21, Decision 11): `settings/merging.md` holds `Guide`, `Merge command`,
 `Catch-up`, `Dependabot catch-up`, `Release workflow` and `Deploys`, beside each repository's own
@@ -408,9 +414,8 @@ consumer's tool; repository rules still match the command as written.
 As built (2026-12-26, Decision 18, skills#265): `settings/delivery.md` holds `Held paths` (held
 unless the maintainer lifts them for a run) and `Always held paths` (migrations first), each `none`
 or regex bullets with a reason, as the guard's rules are written. Neither has a default, and a
-missing one refuses the run, so writing the file is how a repository opts in. No skill installs the
-definition until skills#269 adds `deliver`'s `SKILL.md`, which also adds `deliver` to the **Read by**
-lines of the settings its preflight takes: `Private companion`, `Guide` (`merging`), `Scheme`, and
+missing one refuses the run, so writing the file is how a repository opts in. `deliver` also reads
+`Private companion`, `Guide` (`merging`) and `Scheme`, which its preflight takes from `main`, and
 `Public repository`, which the skill passes as `--repo`.
 
 ### `docs/agents/handoffs.md` — repo part of handoff/lets-go/what-next
@@ -1117,7 +1122,7 @@ per-project install and the shared scripts are recorded under Architecture.
 18. **Delivery runs, and a guard that asks only when something could be lost** (settled 2026-12-23;
     the guard is built, skills#253 and Decision 13; of delivery runs, the run record and the
     guard's part, skills#263, preflight, skills#265, the outcomes, skills#266, the grant,
-    skills#267, and resuming, skills#268). The user wants two ways of working: gating every phase,
+    skills#267, resuming, skills#268, and the skill, skills#269). The user wants two ways of working: gating every phase,
     as today, and handing over a planned batch that lands without them. The terms are in
     `GLOSSARY.md`. Two specs, the guard first, since it helps both ways of working.
     - **The attended flow keeps its gates.** Autonomy is a **grant** given to one **delivery run**
@@ -1184,7 +1189,7 @@ per-project install and the shared scripts are recorded under Architecture.
       names the path, and `scripts/deliver.test.mjs` checks that they agree. When in doubt the guard
       denies: for a record it cannot read, in every session, and for a call that names no session.
       Ending another session's run, or clearing an unreadable record, takes `end --force`, on the
-      user's word. The folder has no `SKILL.md` until skills#269, so nothing installs it.
+      user's word.
     - **Preflight** (built 2026-12-26, skills#265) is `deliver.mjs plan`, which changes nothing, and
       `start`, which makes the same checks again and records the run. Settled while building it:
       - **`plan` returns every refusal at once**, each with how to clear it, and every question it can
@@ -1349,6 +1354,40 @@ per-project install and the shared scripts are recorded under Architecture.
         the user decides. Resuming one that is going takes it from its session, whose next report is
         refused. Every change is refused when the record is no longer the one it was worked out from,
         so a report still waiting on GitHub cannot take the run back.
+    - **The skill** (built 2026-12-27, skills#269) is `skills/deliver/SKILL.md`, what the main session
+      does at each action, with `briefs.md` beside it, what a subagent is told. It has not driven a
+      real run yet: skills#270 and skills#271 prove it. Settled while building it:
+      - **Only the user can invoke it**: `disable-model-invocation` for Claude Code,
+        `allow_implicit_invocation: false` in `agents/openai.yaml` for Codex, and the body for both.
+      - **The table of outcomes is in the skill alone.** `open-pr` and `land` each say once, under "In a
+        delivery run", what the grant answers in advance, and that every other stop or question goes
+        back to the run as a reason. The brief of a subagent says the same for the skills that are not
+        ours (`implement`, `tdd`, `code-review`), which are never edited. Beside the four answers #260
+        lists, the grant covers merging `main` into the run's own branch and committing what its work
+        left in the tree: `open-pr` asks about both.
+      - **Nothing can be parked after its merge**, since the script takes no `park` then. A step the user
+        has to take after a merge goes in the report, unless a deploy is not good without it, which
+        halts the run. So does a release or a deploy not finished after an hour.
+      - **A disagreement needs a second reviewer.** The session that lands the pull request does not
+        overrule a finding about correctness or security alone: it puts the author's reason to a
+        reviewer, and parks the ticket if the finding stands.
+      - **The run's own comments begin `Delivery run:`**, since they come from the owner's account, whose
+        comments otherwise count as the ticket.
+      - **Without the guard, or with GitHub out of reach, the run is left interrupted**, not halted, so
+        `/deliver resume` can go on once that is put right.
+      - **Only the main session reports to the script.** The script cannot tell a subagent from it, and
+        two writers could report the same thing twice. A subagent runs `prove-guard` and nothing else.
+      - **The script parks tickets by itself**, at a limit or when a ticket is no longer ready, and answers
+        only with the next action. So the skill reads `report` after a ticket is left behind, and
+        comments on each parked one that has no comment yet. That also covers a run that was
+        interrupted before it commented.
+      - **The pull request's body names the last commit reviewed and proven**, so a resumed run knows what
+        still needs a reviewer. Fixes are reviewed too, not only the first version.
+      - **A review comment counts by who wrote it.** The owner's is part of the ticket, a review bot's is a
+        finding to check, and anyone else's is answered with that reason and left open. If that thread
+        blocks the merge, the ticket parks.
+      - **A setting answered at preflight is written to no file during the run**, since the run needs a
+        clean checkout and no ticket asks for the change. It goes into each brief and the final report.
     - **Proving the guard is on** (skills#263): `deliver.mjs prove-guard` is always denied, run or no
       run, with the session id in the reason, and since skills#265 the permission mode and the
       checkout the guard protects, as the options `plan`, `start` and `resume` take. A run started from a
