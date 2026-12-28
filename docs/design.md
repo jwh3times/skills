@@ -902,8 +902,9 @@ per-project install and the shared scripts are recorded under Architecture.
       at most asks. A command built to get past it gets past it.
     - **Deny the clearly wrong, ask the risky.** Denied, with the reason sent to the agent: edits
       under `.claude/skills/` or `.codex/agents/` where `sync-agents.mjs` generates them, under an
-      `.agents/skills/<name>/` that `skills-lock.json` lists, or overlapping a shared block in
-      `AGENTS.md`; a force-push; `gh pr merge` with `--admin`, `--squash`, `--rebase` or `--auto`;
+      `.agents/skills/<name>/` that `skills-lock.json` lists, overlapping a shared block in
+      `AGENTS.md`, or removing or changing the generated guard registration in `.codex/hooks.json`;
+      a force-push; `gh pr merge` with `--admin`, `--squash`, `--rebase` or `--auto`;
       and `deliver.mjs prove-guard` (skills#263). During a delivery run, everything below that asks
       is denied instead, an internal error and text it cannot parse included (Decision 18).
       Asked: a push landing on the project's own `main`, a remote delete, a `git branch -D` that
