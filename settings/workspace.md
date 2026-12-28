@@ -6,7 +6,7 @@ that file.
 
 ## Private companion
 
-- **Read by:** docs-updater, end-session, handoff, lets-go, records-audit, open-pr
+- **Read by:** deliver, docs-updater, end-session, handoff, lets-go, records-audit, open-pr
 - **Value:** `none`, or the companion's checkout path (normally `private/`, its own Git repository,
   ignored by this one) and its repository as a literal `owner/name` or a `discover:` value.
 - **Discover:** `private/.git` exists → `git -C private remote get-url origin`. Repositories that
@@ -111,7 +111,8 @@ that file.
 
 Committing changes in the `Private companion`, which `end-session` and `open-pr` run whenever the
 session left changes there. It is the same in every repository: the agent asks first, and no
-setting commits companion work without the user's yes.
+setting commits companion work without the user's yes. In a delivery run (the `deliver` skill), the
+run's grant is that yes, for what its tickets need.
 
 1. **Inspect.** Work from the companion's own root: the outer repository's `git diff` cannot see
    inside it. Stage only the files this work changed, and review
@@ -122,7 +123,7 @@ setting commits companion work without the user's yes.
    password, connection string, credential-bearing URL or `KEY=value` secret. A value-free
    reference to the secret store (`op://…`) is fine; a resolved value is an incident: stop and say
    so. Then run every `Companion commit checks` entry.
-3. **Ask** whether to commit and push. On a no, leave the changes uncommitted and report them.
+3. **Ask** whether to commit and push, unless a delivery run's grant covers it. On a no, leave the changes uncommitted and report them.
 4. **Commit and push** as the companion's own commit, never alongside an outer-repository commit.
    Before the push, `gh repo view <companion repository> --json visibility --jq .visibility` must
    print `PRIVATE`; otherwise stop. Push with a plain `git -C <companion> push`; never force-push.

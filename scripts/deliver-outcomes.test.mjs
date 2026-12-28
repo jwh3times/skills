@@ -1888,3 +1888,42 @@ test("the record says when the run was last heard from", () => {
     assert.deepEqual([run("status").run.startedAt, run("status").run.updatedAt], ["2026-12-26T09:00:00.000Z", NOW]);
   });
 });
+
+// --- The skill ---------------------------------------------------------------------------------
+
+const readSkill = (file) => readFileSync(path.join(import.meta.dirname, "..", "skills", "deliver", file), "utf8").replaceAll("\r\n", "\n");
+
+test("the skill says what to do at every action, and reports with the events and reasons the script takes", () => {
+  const skill = readSkill("SKILL.md");
+  const sorted = (values) => [...new Set(values)].sort();
+  const named = (pattern) => sorted([...skill.matchAll(pattern)].map((match) => match[1]));
+  assert.deepEqual(named(/^### `([a-z-]+)`/gm), sorted(["start", "implement", "check", "fix", "land", "watch", "wait", "halt", "finish"]));
+  withRun([issue(4)], ({ run, event }) => {
+    const choices = (call) => {
+      try {
+        call();
+      } catch (error) {
+        return sorted(/takes one of: (.+)$/.exec(error.message)[1].split(", "));
+      }
+      return assert.fail("it was taken");
+    };
+    assert.deepEqual(named(/`event ([a-z-]+)/g), choices(() => run("event", "nothing", "--session", "runner")));
+    event("started", 4);
+    const values = (option) => sorted(named(new RegExp(`--${option} ([a-z|-]+)`, "g")).flatMap((value) => value.split("|")));
+    assert.deepEqual(values("why"), choices(() => event("park", 4, "--why", "nothing", "--text", "x")));
+    assert.deepEqual(values("level"), choices(() => event("bump", 4, "--level", "nothing")));
+    assert.deepEqual(values("how"), choices(() => event("comment", 4, "--url", "x", "--how", "nothing")));
+    assert.deepEqual(values("merge-refused"), choices(() => event("denied", 4, "--text", "x", "--merge-refused", "nothing")));
+  });
+});
+
+test("every file of its own the skill points to is there", () => {
+  const files = [...readSkill("SKILL.md").matchAll(/\.agents\/skills\/deliver\/([\w./-]+\w)/g)].map((match) => match[1]);
+  assert.ok(files.includes("briefs.md"));
+  for (const file of files) assert.ok(readSkill(file), file);
+});
+
+test("only the user can start the skill, in either harness", () => {
+  assert.match(readSkill("SKILL.md").split("\n---\n")[0], /^disable-model-invocation: true$/m);
+  assert.match(readSkill("agents/openai.yaml"), /^policy:\n {2}allow_implicit_invocation: false$/m);
+});

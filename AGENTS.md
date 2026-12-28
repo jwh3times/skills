@@ -33,7 +33,10 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
 - **The human starts every phase.** `/wayfinder`, `/grill-with-docs`, `/to-spec`, `/to-tickets`,
   `/implement` and `/triage` stay user-invoked. At a phase boundary, name the next command, say in
   one line why, and wait. Inside a phase, use `/tdd`, `/code-review`, `/diagnosing-bugs`,
-  `/domain-modeling`, `/codebase-design`, `/prototype` and `/research` whenever they fit.
+  `/domain-modeling`, `/codebase-design`, `/prototype` and `/research` whenever they fit. One
+  exception, where `/deliver` is installed: a user who types it starts a delivery run, which takes
+  the tickets on its list, and only those, from `/implement` to `/land` without stopping. No agent
+  starts one.
 - **Exempt from the gate:** dependency bumps, changes touching only docs and agent config, release
   prep, and an explicit user waiver recorded in the PR body as `Flow waived by the user: <reason>`.
 - **Linking.** Branches are `<type>/<issue#>-<slug>`; the PR body opens with `Closes #N` or
@@ -92,6 +95,8 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   the `shared-skills` block lists it, `npm run check` fails until `skills/<name>` is committed:
   `scripts/consumer-drift.test.mjs` checks each listed skill, which `consumer-drift.mjs` reads
   from `HEAD`, not from the index.
+- `deliver` is installed here but stays off the shared install list, and so out of the consumers,
+  until #271 has proven it in both harnesses.
 - It also installs the `mattpocock/skills` snapshot its consumers do, so the flow's routes
   (`/diagnosing-bugs`, `/triage`, `/implement`) work here too. They are never edited here. Moving
   the snapshot is the `mattpocock/skills` command in `settings/agents-md.md`'s `shared-skills`
@@ -113,10 +118,11 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   commit and skill list are in the `shared-skills` block's install command.
 - A skill's helper script (`skills/handoff/handoff-map.mjs`, `skills/end-session/board.mjs`,
   `skills/land/land.mjs`, `skills/dependabot/dependabot.mjs`, `skills/test-prover/mutate.mjs`,
-  `skills/deliver/deliver.mjs`, whose skill is not written yet)
+  `skills/deliver/deliver.mjs`)
   lives in its skill's folder and installs with it, unlike the scripts above; its test sits in
   `scripts/` so the test does not install (`deliver.test.mjs` and
-  `deliver-outcomes.test.mjs`, with their fake GitHub, `deliver-fakes.mjs`). A skill that runs
+  `deliver-outcomes.test.mjs`, with their fake GitHub, `deliver-fakes.mjs`; the second also checks
+  that the skill's text names the script's own events and actions). A skill that runs
   another skill's helper names it under `metadata: helpers:` (`end-session/board.mjs`), and
   `npm run build` writes it a copy in its own folder. Edit only the source, `skills/end-session/board.mjs`; the copies are generated,
   and `npm run check` fails when one drifts, when a skill calls another skill's copy, or when a

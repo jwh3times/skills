@@ -20,6 +20,7 @@ run.
 | `test-prover` | Proves a change's new tests in a scratch worktree: each runs on its own and matches a test, goes red with the fix reverted, and catches each changed guard being broken. Runs in a subagent of its own; `open-pr` runs it when a branch adds tests. |
 | `ci-triage` | Reads a red check, read-only: the failing step, the log's first error, the repository's known reds and `main`'s runs, and classes it known red, runner/infra, likely flake, real failure or unknown. Runs in a subagent of its own; `land` and `dependabot` run it. Reads `land`'s `land.mjs` for the required checks when `land` is installed beside it. |
 | `records-audit` | Audits the board, the trackers, the follow-up wiki and the changelog against each other, read-only, and names the fix for each finding; run it weekly. |
+| `deliver` | Takes a planned batch of ready tickets to landed pull requests without stopping for the user, one at a time: `/deliver <spec or tickets>`, and `/deliver resume` after an interruption. Only the user can start it. Not in the install command yet; see [Unattended delivery](#unattended-delivery). |
 | `tldr` | Catches the user up in about ten lines: what the session did and why, what waits on them, and the next step, checked against the live state of its branches, PRs and issues. Read-only. |
 
 ## Install, and later update
@@ -37,6 +38,27 @@ Re-running the same command is the update. Never run `npx skills update`; see
 block out: see [settings/agents-md.md](settings/agents-md.md). Its `shared-skills` block also holds a
 second install command, for the `mattpocock/skills` snapshot every repository runs, pinned by commit;
 `check-skills.mjs` fails until both have run.
+
+### Unattended delivery
+
+`deliver` is written but not in the install command: it joins once a full delivery run has been proven
+in Claude Code (#270) and in Codex (#271). Installing it starts nothing. A repository takes part only
+after its maintainer has done all of this on `main`:
+
+1. Written both lists of held paths in `docs/agents/delivery.md`, database migrations among those
+   always held: [settings/delivery.md](settings/delivery.md) says what belongs there. `none` is an
+   answer, and has to be written.
+2. Put the sentence that file quotes into the merging guide, beside any rule that leaves merges to
+   the maintainer.
+3. Installed `open-pr`, `land`, `docs-updater`, `test-prover` and `ci-triage` beside it, with
+   `implement`, `code-review` and `diagnosing-bugs` from `mattpocock/skills`, and `guard.mjs`
+   registered as a hook.
+
+`/deliver` checks the first two and that the guard is on, says what is missing, and refuses to start
+until it is there. Everything else in the development flow stays as it is: without `/deliver`, the
+user still starts every phase and approves every merge.
+
+### Scripts
 
 The CLI installs only skills. The settings' defaults also call scripts, which a repository copies
 from `scripts/` here, each with its test:
