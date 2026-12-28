@@ -891,8 +891,8 @@ per-project install and the shared scripts are recorded under Architecture.
     Rules written as instructions kept being broken, by subagents too, which inherit no memory:
     `git checkout --` and `git restore` destroyed uncommitted work at least three times, generated
     mirrors and shared blocks were edited by hand, force-pushes and a push straight to `main`
-    happened, and Windows Bash calls mangled backslashes into NUL bytes. A PreToolUse hook holds in
-    every session, subagent and cloud run, read or not.
+    happened, and Windows Bash calls mangled backslashes into NUL bytes. A PreToolUse hook checks
+    each call in Claude Code and, once trusted, in Codex (skills#264).
     - **Accident prevention, not a sandbox.** `scripts/guard.mjs` reads what a call says it will
       do: a light tokenizer (quotes, separators, redirects, heredocs, also inside `$(...)`, read
       as commands only when a shell reads them, `bash -c`, `eval`, `pwsh -Command`, `cmd /c`,
@@ -910,8 +910,8 @@ per-project install and the shared scripts are recorded under Architecture.
       loses commits (both narrowed in skills#253, below), `git clean -x`, and the commands that
       discard work (`checkout` of paths, `restore`, `reset --hard`,
       `switch --discard-changes`, `clean`) only when `git status` shows work to lose; and any
-      directory or git state it cannot read. In a cloud routine or a headless run nobody answers,
-      so ask means denied there. Windows Bash hazards (`node -e` with a backslash, long heredocs,
+      directory or git state it cannot read. An unanswered ask stops a headless Claude Code run.
+      Codex lets it through outside a delivery run. Windows Bash hazards (`node -e` with a backslash, long heredocs,
       `jq`, `gh --body`, `grep $'\x00'`, bare `python`) only warn, and a PostToolUse pass warns when
       a file just written holds a NUL byte. Each repository adds rules in `docs/agents/guard.md`
       (the `guard` catalog), and names there the wrappers that run Git for it (`Git wrappers`,
@@ -973,9 +973,11 @@ per-project install and the shared scripts are recorded under Architecture.
       no assignment sits inside an expression (Biome `noAssignInExpressions`). `sync-agents.mjs`
       awaits its async `main` at the top level rather than chaining `.then` (oxlint
       `promise/always-return`).
-    - **Out of scope:** Codex hooks (Codex parses `ask` but does not support it yet), which
-      Decision 18 has since taken up (#264), and folding valleys-at-ashebrook-hoa's
-      production-confirmation hook into `guard.md`; it stays its own.
+    - **Codex registration** (skills#264) uses the same merge in `.codex/hooks.json`, with one
+      `PreToolUse` entry for `Bash|apply_patch`. The command finds the checkout root with
+      `git rev-parse --show-toplevel` and passes `--codex` so Windows uses the PowerShell parser
+      while Claude Code keeps its Bash parser. The post-edit NUL check stays in Claude Code.
+      The production-confirmation hook in valleys-at-ashebrook-hoa stays separate.
 
 14. **Phase 4: tests proven, reds read, records audited, every agent on the caller's model**
     (settled 2026-11-23). The 2026-11-17 audits found three gaps. Tests passed without catching
@@ -1222,7 +1224,7 @@ per-project install and the shared scripts are recorded under Architecture.
         `land` still reads the guide.
       - **In Codex, a hook that Claude Code runs before a tool call must run there too**, by script and
         by kind of call (shell commands, file edits, and any other its matcher names), or the run is
-        refused. Until skills#264 registers the guard in Codex, that refuses every repository.
+        refused. The shared guard covers both kinds of call in both tools (skills#264).
       - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
         `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
         the user answers, so there the reviewer in its `config.toml` is read as well.
@@ -1404,7 +1406,7 @@ per-project install and the shared scripts are recorded under Architecture.
       run npm scripts it can work out (valleys-at-ashebrook-hoa#910). It asks for deploys,
       migrations, secrets, and queries on the live database or exports of it.
     - **Both harnesses.** Codex runs hooks and honors `deny`, but does not support `ask` and lets the
-      call through, so the guard is to be installed there too (#264), and a run refuses to start
+      call through. Both tools now register the guard (#264), and a run refuses to start
       until it has seen the guard deny something.
     - **Claude Code allows the merges, with no settings change** (tested 2026-12-24/25, #261, Claude
       Code 2.1.358 on Windows in auto mode, Opus 5.6). The scratch repository had a ruleset like the
@@ -1487,12 +1489,16 @@ per-project install and the shared scripts are recorded under Architecture.
         PowerShell. A file edit is `apply_patch`, with the whole patch, often of several files, in
         `tool_input.command` and no field for the paths. A request to run outside the sandbox shows
         only in `PermissionRequest`, not in `PreToolUse`.
-      - **Captured calls for the guard's tests** (#264) are in `scripts/guard-codex-calls.json`:
+      - **Captured calls for the guard's tests** (#264) travel with `scripts/guard.test.mjs`:
         `PreToolUse` calls for shell commands and file edits, with ids, the user name and folders
         replaced. None is a rename. The Linux ones come from Codex itself in the container, where a
-        stand-in for the model asked for fixed tool calls and hook trust was bypassed. Consumers
-        carry `guard.test.mjs` but only `.mjs` files travel with it, so #264 moves the calls into
-        the test or teaches the sync to carry the file.
+        stand-in for the model asked for fixed tool calls and hook trust was bypassed.
+    - **Guard proof** (2026-12-28, #264, Codex CLI 0.180.0 on Windows and in a Linux container).
+      Each disposable checkout had its own Codex home. The CLI reported the generated entry as
+      untrusted first and trusted after its hash was recorded. A local stand-in for the model
+      requested a force-push with `--dry-run` and a patch to a generated skill. Both sessions
+      returned the guard's D5 and D1 denials and left the mirror intact. Neither test repository
+      had a remote. Use `/hooks` to review and trust the entry in each real checkout.
     - **Pilot: valleys-at-ashebrook-hoa.** It waits for `/deliver` itself, for #256, since during a
       run nobody else is watching for a force-push, and for an issue of its own there: its held
       paths, its merging guide's sentence, and its production hook taking the guard's answer during

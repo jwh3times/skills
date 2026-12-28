@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// A Claude Code hook that stops the tool calls this machine's rules forbid, in every session,
-// subagent and cloud run, whether or not the rule was read. It is accident prevention, not a
+// A Claude Code and Codex hook that stops the tool calls this machine's rules forbid.
+// Codex skips untrusted hooks and lets an ask through. This is accident prevention, not a
 // sandbox: it reads what a call says it will do, and a determined command gets past it.
 //
 //   node scripts/guard.mjs          # PreToolUse: payload on stdin, a decision on stdout
+//   node scripts/guard.mjs --codex  # PreToolUse in Codex, whose Bash on Windows is PowerShell
 //   node scripts/guard.mjs --post   # PostToolUse: warns when a file just written holds a NUL byte
 //   node scripts/guard.mjs --check  # validate docs/agents/guard.md; exit 1 when it is malformed
 //   node scripts/guard.mjs --delivery-run <session id>  # is one active for this session?
@@ -20,7 +21,7 @@
 //
 // Universal rules are below; each repository adds its own in `docs/agents/guard.md` (the `guard`
 // settings topic), and names there the wrappers that run Git, so the universal git rules reach
-// them too. `scripts/sync-agents.mjs` registers this script in `.claude/settings.json`.
+// them too. `scripts/sync-agents.mjs` registers it in `.claude/settings.json` and `.codex/hooks.json`.
 //
 // This file is shared verbatim across repositories. Change it in jwh3times/skills, copy it to all.
 
@@ -1395,6 +1396,67 @@ function occurrences(text, needle) {
   return found;
 }
 
+// Codex sends the whole patch as a command. Only headers name paths. Context, additions and
+// removals each have a leading character of their own, even when the text looks like a header.
+function classifyPatch(command, options) {
+  const findings = [];
+  const lines = command.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const header = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(lines[i]);
+    if (!header) continue;
+    const file = header[2].trim();
+    // A move removes the source and can overwrite the destination. Check each as a whole
+    // file write. Only an in-place update gets to edit around protected content.
+    const inPlace = header[1] === "Update File" && !lines[i + 1]?.startsWith("*** Move to: ");
+    const input = { file_path: file };
+    if (inPlace) {
+      const start = i + 1;
+      while (i + 1 < lines.length && !lines[i + 1].startsWith("*** ")) i++;
+      input.lines = lines.slice(start, i + 1);
+    } else {
+      input.content = "";
+    }
+    try {
+      findings.push(...classifyEdit(inPlace ? "apply_patch" : "Write", input, options));
+    } catch (error) {
+      // A broken lock on one path must never discard a denial on another.
+      findings.push(finding("ask", "G", `Cannot check ${file}: ${error.message}`));
+    }
+  }
+  return findings;
+}
+
+// Locate the old lines of each hunk, including context. A marker in context is harmless.
+// A removal touches the line itself, an insertion the gap before the next old line.
+function patchTouchesBlock(text, blocks, lines) {
+  const source = text.split("\n");
+  const offsets = [0];
+  for (const line of source) offsets.push(offsets.at(-1) + line.length + 1);
+  const hunks = [[]];
+  for (const line of lines) {
+    if (line.startsWith("@@")) hunks.push([]);
+    else hunks.at(-1).push(line);
+  }
+  for (const hunk of hunks) {
+    const old = hunk.filter((s) => !s.startsWith("+")).map((s) => s.slice(1).trim());
+    if (!old.length) continue; // An addition without context appends at EOF.
+    for (let i = 0; i + old.length <= source.length; i++) {
+      if (!old.every((line, j) => source[i + j].trim() === line)) continue;
+      let at = i;
+      for (const line of hunk) {
+        const pos = offsets[at];
+        if (line.startsWith("+")) {
+          if (blocks.some((b) => b.start < pos && pos < b.end)) return true;
+        } else {
+          if (line.startsWith("-") && blocks.some((b) => b.start <= pos && pos < b.end)) return true;
+          at++;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // Findings for an Edit, Write, MultiEdit or NotebookEdit call.
 export function classifyEdit(tool, input, { cwd = null, ctx, settings = emptySettings() }) {
   const { platform } = ctx;
@@ -1438,6 +1500,8 @@ export function classifyEdit(tool, input, { cwd = null, ctx, settings = emptySet
       if (blocks.length && tool === "Write" && typeof input.content === "string") {
         const after = sharedBlocks(input.content.replaceAll("\r\n", "\n")).map((b) => b.text);
         if (blocks.map((b) => b.text).join("\0") !== after.join("\0")) deny("D4", blockReason);
+      } else if (blocks.length && tool === "apply_patch") {
+        if (patchTouchesBlock(current.replaceAll("\r\n", "\n"), blocks, input.lines)) deny("D4", blockReason);
       } else if (blocks.length) {
         const text = current.replaceAll("\r\n", "\n");
         const edits = tool === "MultiEdit" && Array.isArray(input.edits) ? input.edits : [input];
@@ -1964,8 +2028,12 @@ function unparsedFindings(text, why, settings) {
 // The decision for one hook payload. `ctx` carries every side effect: platform, home, the project
 // root, `exists`, `missing` (certainly not there, where `exists` is also false for a file it may not
 // see), `readFile` (text or null) and `git(dir, args)` (stdout or null).
-export function evaluate(payload, ctx, { post = false } = {}) {
-  return denyDuringRun(judge(payload, ctx, post), payload.session ?? null, ctx);
+export function evaluate(payload, ctx, { post = false, codex = false } = {}) {
+  // Codex labels PowerShell calls Bash. Claude Code can actually run Bash on Windows.
+  const call = codex && ctx.platform === "win32" && payload.tool === "Bash"
+    ? { ...payload, tool: "PowerShell" }
+    : payload;
+  return denyDuringRun(judge(call, ctx, post), payload.session ?? null, ctx);
 }
 
 function judge(payload, ctx, post) {
@@ -1981,16 +2049,19 @@ function judge(payload, ctx, post) {
       finding("warn", "W7", `\`${target}\` now holds a NUL byte (character ${at}), usually a mangled escape. Find it with \`grep -cP '\\x00' <file>\` and fix it before going on.`),
     ]);
   }
-  if (SHELL_TOOLS.has(tool)) {
+  const shell = SHELL_TOOLS.has(tool);
+  const patch = tool === "apply_patch";
+  if (shell || patch) {
     if (typeof input.command !== "string") return null;
-    const { settings, warnings } = loadSettings(ctx);
-    return decide([...warnings, ...classifyShell(payload, cwd, ctx, settings)]);
-  }
-  if (EDIT_TOOLS.has(tool)) {
-    const { settings, warnings } = loadSettings(ctx);
-    return decide([...warnings, ...classifyEdit(tool, input, { cwd, ctx, settings })]);
-  }
-  return null;
+  } else if (!EDIT_TOOLS.has(tool)) return null;
+
+  const { settings, warnings } = loadSettings(ctx);
+  const options = { cwd, ctx, settings };
+  let findings;
+  if (shell) findings = classifyShell(payload, cwd, ctx, settings);
+  else if (patch) findings = classifyPatch(input.command, options);
+  else findings = classifyEdit(tool, input, options);
+  return decide([...warnings, ...findings]);
 }
 
 // --- Main ----------------------------------------------------------------------------------------
@@ -2102,7 +2173,7 @@ function main(argv) {
     ctx = defaultContext();
     const payload = parsePayload(readStdin());
     session = payload.session;
-    output = render(evaluate(payload, ctx, { post }), event);
+    output = render(evaluate(payload, ctx, { post, codex: argv.includes("--codex") }), event);
   } catch (error) {
     const reason = `[guard] guard failed: ${error?.message ?? error}`;
     const failed = { decision: "ask", reason };

@@ -108,12 +108,12 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   the top of `scripts/consumer-drift.mjs`, which the drift report and `consumer-sync.mjs` read.
   The other scripts (`build-settings`, `self-install`, `consumer-drift`, `consumer-sync`) run only
   here.
-- `scripts/guard.mjs` is a Claude Code hook (Decision 13 in `docs/design.md`), registered in
-  `.claude/settings.json` by `sync-agents.mjs`. That merges its two entries there and, when that
-  changes the file, re-prints the whole file the way Prettier and Biome print JSON at the
-  repository's width; an unchanged file keeps its bytes. It runs in this repository too, so an
-  edit to `.claude/skills/` or `.agents/skills/` is denied: edit `skills/` and run `npm run build`.
-  `scripts/guard-codex-calls.json` holds captured Codex hook calls for its tests, and stays here.
+- `scripts/sync-agents.mjs` registers `scripts/guard.mjs` in `.claude/settings.json` and
+  `.codex/hooks.json` (Decisions 13 and 18 in `docs/design.md`). It preserves other hooks and
+  formats changed files at the repository's width. In Codex, review and trust the entry in
+  `/hooks` when it first appears or changes. Codex skips untrusted hooks and lets `ask` through.
+  The guard denies edits to generated and installed skills. Edit `skills/` and run `npm run build`.
+  `scripts/guard.test.mjs` includes the captured Codex calls so consumers can run the same tests.
 - `settings/agents-md.md` also holds the `mattpocock/skills` snapshot every consumer installs: its
   commit and skill list are in the `shared-skills` block's install command.
 - A skill's helper script (`skills/handoff/handoff-map.mjs`, `skills/end-session/board.mjs`,

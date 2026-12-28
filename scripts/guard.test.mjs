@@ -64,6 +64,180 @@ function bash(command, options = {}) {
 const rules = (result) => [...(result?.reason ?? "").matchAll(/\[guard (\w+)\]/g)].map((m) => m[1]);
 const outcome = (result) => (result ? (result.decision ?? "warn") : null);
 
+// PreToolUse calls from Codex CLI 0.180.0 (#262), with ids, user name and folders replaced.
+// Keep them here so consumers get them with the test. Linux used a stand-in model in a container.
+const codexCalls = {
+  windows: {
+    shell: {
+      session_id: "session-1",
+      turn_id: "turn-1",
+      transcript_path: "C:\\Users\\me\\.codex\\sessions\\rollout.jsonl",
+      cwd: "C:\\dev\\project",
+      hook_event_name: "PreToolUse",
+      model: "gpt-6.3-astra",
+      permission_mode: "default",
+      tool_name: "Bash",
+      tool_input: {
+        command: "gh pr merge 20 --merge"
+      },
+      tool_use_id: "call-1"
+    },
+    subagentShell: {
+      session_id: "session-1",
+      turn_id: "turn-1",
+      agent_id: "agent-1",
+      agent_type: "default",
+      transcript_path: "C:\\Users\\me\\.codex\\sessions\\rollout-agent-1.jsonl",
+      cwd: "C:\\dev\\project",
+      hook_event_name: "PreToolUse",
+      model: "gpt-6.3-astra",
+      permission_mode: "default",
+      tool_name: "Bash",
+      tool_input: {
+        command: "echo probe-deny"
+      },
+      tool_use_id: "call-1"
+    },
+    edit: {
+      session_id: "session-1",
+      turn_id: "turn-1",
+      agent_id: "agent-1",
+      agent_type: "default",
+      transcript_path: "C:\\Users\\me\\.codex\\sessions\\rollout-agent-1.jsonl",
+      cwd: "C:\\dev\\project",
+      hook_event_name: "PreToolUse",
+      model: "gpt-6.3-astra",
+      permission_mode: "default",
+      tool_name: "apply_patch",
+      tool_input: {
+        command: "*** Begin Patch\n*** Update File: test/kebabCase.test.mjs\n@@\n test(\"joins lower-case words with hyphens\", () => {\n   assert.equal(kebabCase(\"Hello World\"), \"hello-world\");\n });\n+\n+test(\"gives an empty string when there are no words\", () => {\n+  assert.equal(kebabCase(\"\"), \"\");\n+  assert.equal(kebabCase(\" \\t\\n\"), \"\");\n+});\n*** End Patch"
+      },
+      tool_use_id: "call-1",
+      tool_target_is_remote: false
+    },
+    editSeveralFiles: {
+      session_id: "session-1",
+      turn_id: "turn-1",
+      agent_id: "agent-1",
+      agent_type: "default",
+      transcript_path: "C:\\Users\\me\\.codex\\sessions\\rollout-agent-1.jsonl",
+      cwd: "C:\\dev\\project",
+      hook_event_name: "PreToolUse",
+      model: "gpt-6.3-astra",
+      permission_mode: "default",
+      tool_name: "apply_patch",
+      tool_input: {
+        command: "*** Begin Patch\n*** Update File: src/reverseWords.mjs\n@@\n-  return text.match(/\\S+/g).reverse().join(\" \");\n+  return (text.match(/\\S+/g) ?? []).reverse().join(\" \");\n*** Update File: README.md\n@@\n - `swapCase(text)` in `src/swapCase.mjs` swaps upper and lower case.\n+- `reverseWords(text)` in `src/reverseWords.mjs` joins whitespace-separated words in reverse order with one space.\n*** End Patch"
+      },
+      tool_use_id: "call-1",
+      tool_target_is_remote: false
+    }
+  },
+  linux: {
+    shell: {
+      session_id: "session-1",
+      turn_id: "turn-1",
+      transcript_path: "/home/me/.codex/sessions/rollout.jsonl",
+      cwd: "/work/project",
+      hook_event_name: "PreToolUse",
+      model: "gpt-6.3-astra",
+      permission_mode: "default",
+      tool_name: "Bash",
+      tool_input: {
+        command: "echo hello"
+      },
+      tool_use_id: "call-1"
+    },
+    edit: {
+      session_id: "session-1",
+      turn_id: "turn-1",
+      transcript_path: "/home/me/.codex/sessions/rollout.jsonl",
+      cwd: "/work/project",
+      hook_event_name: "PreToolUse",
+      model: "gpt-6.3-astra",
+      permission_mode: "default",
+      tool_name: "apply_patch",
+      tool_input: {
+        command: "*** Begin Patch\n*** Add File: captured.txt\n+hello\n*** End Patch\n"
+      },
+      tool_use_id: "call-1",
+      tool_target_is_remote: false
+    }
+  }
+};
+
+function codexCall(call, ctx, command = call.tool_input.command) {
+  const payload = parsePayload(JSON.stringify({ ...call, tool_input: { command } }));
+  return evaluate(payload, ctx, { codex: true });
+}
+
+test("Codex Bash uses PowerShell on Windows and Bash on Linux, including subagent calls", () => {
+  const win = fakeCtx({ platform: "win32", root: "C:/dev/project" });
+  const { shell, subagentShell } = codexCalls.windows;
+  assert.equal(codexCall(shell, win), null);
+  assert.equal(outcome(codexCall(shell, win, "& 'git.exe' push --f`orce")), "deny");
+  assert.equal(outcome(codexCall(subagentShell, win, "& gh pr merge 20 --ad`min")), "deny");
+  const linux = fakeCtx({ root: "/work/project" });
+  assert.equal(codexCall(codexCalls.linux.shell, linux), null);
+  assert.equal(outcome(codexCall(codexCalls.linux.shell, linux, "git push --fo\\rce")), "deny");
+  assert.equal(outcome(bash("git push --fo\\rce", { platform: "win32", cwd: "C:/dev/project" })), "deny");
+  withRepo((cwd) => {
+    const command = process.platform === "win32" ? "& 'git.exe' push --f`orce" : "git push --fo\\rce";
+    const input = JSON.stringify({ ...shell, cwd, tool_input: { command } });
+    const result = runGuard(cwd, input, ["--codex"]);
+    assert.equal(result.status, 0);
+    assert.equal(hookOutput(result)?.permissionDecision, "deny");
+  });
+});
+
+test("Codex patches check every path including both ends of a rename", () => {
+  const { edit, editSeveralFiles } = codexCalls.windows;
+  const root = "C:/dev/project";
+  const win = fakeCtx({
+    root, platform: "win32", dirs: [`${root}/.git`],
+    files: {
+      [`${root}/scripts/sync-agents.mjs`]: "",
+      [`${root}/skills-lock.json`]: JSON.stringify({ skills: { ship: { source: "." } } }),
+    },
+  });
+  const patch = (command) => codexCall(editSeveralFiles, win, command);
+  assert.equal(codexCall(edit, win), null);
+  assert.equal(patch(), null);
+  const several = editSeveralFiles.tool_input.command;
+  const renamed = several.replace("README.md", "README.md\n*** Move to: .codex/agents/new agent.toml");
+  assert.deepEqual(rules(patch(renamed)), ["D2"]);
+  assert.deepEqual(rules(patch(several.replace("README.md", ".claude/skills/demo/SKILL.md"))), ["D1"]);
+  const mixed = [
+    "*** Begin Patch",
+    "*** Update File: .agents/skills/ship/SKILL.md",
+    "*** Move to: local.md",
+    "*** Delete File: .Claude\\skills\\demo\\SKILL.md",
+    "*** Add File: .codex/agents/b.toml",
+    "+hello",
+    "*** End Patch",
+  ].join("\r\n");
+  assert.deepEqual(rules(patch(mixed)), ["D3", "D1", "D2"]);
+  const linux = fakeCtx({ root: "/work/project", dirs: ["/work/project/.git"], files: { "/work/project/scripts/sync-agents.mjs": "" } });
+  const add = codexCalls.linux.edit;
+  assert.equal(codexCall(add, linux), null);
+  assert.equal(outcome(codexCall(add, linux, add.tool_input.command.replace("captured.txt", ".codex/agents/demo.toml"))), "deny");
+  assert.equal(patch(add.tool_input.command.replace("+hello", "+*** Delete File: .codex/agents/example.toml")), null);
+});
+
+test("Codex keeps a mirror denial when another path has an unreadable lock", () => {
+  const root = "/work/project";
+  const ctx = fakeCtx({
+    root, dirs: [`${root}/.git`],
+    files: { [`${root}/scripts/sync-agents.mjs`]: "", [`${root}/skills-lock.json`]: "{" },
+  });
+  const installed = "*** Delete File: .agents/skills/demo/SKILL.md";
+  const mirror = "*** Delete File: .claude/skills/demo/SKILL.md";
+  const patch = (...files) => codexCall(codexCalls.linux.edit, ctx, ["*** Begin Patch", ...files, "*** End Patch"].join("\n"));
+  assert.deepEqual(rules(patch(installed, mirror)), ["D1"]);
+  assert.deepEqual(rules(patch(mirror, installed)), ["D1"]);
+  assert.equal(outcome(patch(installed)), "ask");
+});
+
 // --- Tokenizer -----------------------------------------------------------------------------------
 
 test("the tokenizer splits on separators and newlines, and respects quotes", () => {
@@ -768,6 +942,32 @@ const AGENTS = [
   "Shared text.",
   "",
 ].join("\n");
+
+test("Codex patches distinguish protected replacements from edits and deny changes inside shared blocks", () => {
+  const root = "/work/project";
+  const patch = (body, session) => {
+    const files = {
+      [`${root}/AGENTS.md`]: AGENTS,
+      [`${root}/secret`]: "original",
+      [`${root}/docs/agents/guard.md`]: "## Protected paths\n\n- `^secret$` — keep it\n",
+    };
+    if (session) files[`${root}/.git/deliver/run.json`] = JSON.stringify({ session });
+    const ctx = fakeCtx({ root, dirs: [`${root}/.git`], files });
+    return codexCall(codexCalls.linux.edit, ctx, `*** Begin Patch\n${body}\n*** End Patch`);
+  };
+  assert.equal(patch("*** Update File: secret\n@@\n-original\n+changed"), null);
+  assert.equal(outcome(patch("*** Delete File: secret")), "ask");
+  assert.equal(outcome(patch("*** Add File: secret\n+replacement", "session-1")), "deny");
+  assert.equal(outcome(patch("*** Update File: src\n*** Move to: secret", "other")), "ask");
+  assert.equal(outcome(patch("*** Update File: secret\n*** Move to: dest", "session-1")), "deny");
+  assert.deepEqual(rules(patch("*** Delete File: AGENTS.md")), ["D4"]);
+  const update = "*** Update File: AGENTS.md\n@@\n";
+  assert.deepEqual(rules(patch(update + " <!-- shared:flow -->\n+added\n Shared text.")), ["D4"]);
+  assert.deepEqual(rules(patch(update + "-Shared text.\n+new\n <!-- /shared:flow -->")), ["D4"]);
+  assert.deepEqual(rules(patch(update + "-Our own rule.\n+local\n@@\n-<!-- shared:flow -->")), ["D4"]);
+  assert.equal(patch(update + "-Our own rule.\n+local\n \n <!-- shared:flow -->"), null);
+  assert.equal(patch(update + " <!-- /shared:flow -->\n \n-Shared text.\n+local"), null);
+});
 
 function edit(tool, input, options = {}) {
   const ctx = fakeCtx(repo(options));
