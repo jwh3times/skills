@@ -1413,6 +1413,7 @@ function classifyPatch(command, options) {
       const start = i + 1;
       while (i + 1 < lines.length && !lines[i + 1].startsWith("*** ")) i++;
       input.lines = lines.slice(start, i + 1);
+      input.atEnd = lines[i + 1] === "*** End of File";
     } else {
       input.content = "";
     }
@@ -1426,31 +1427,51 @@ function classifyPatch(command, options) {
   return findings;
 }
 
-// Locate the old lines of each hunk, including context. A marker in context is harmless.
-// A removal touches the line itself, an insertion the gap before the next old line.
-function patchTouchesBlock(text, blocks, lines) {
+// Codex prefers an exact match anywhere ahead of the cursor to one that ignores whitespace.
+function findPatchLines(source, start, old, atEnd = false) {
+  const last = source.length - old.length;
+  const first = atEnd ? Math.max(start, last) : start;
+  for (const normalize of [(s) => s, (s) => s.trimEnd(), (s) => s.trim()]) {
+    const wanted = old.map(normalize);
+    for (let i = first; i <= last; i++) {
+      if (wanted.every((line, j) => normalize(source[i + j]) === line)) return i;
+    }
+  }
+  return -1;
+}
+
+// Context selects the edit, but only removals and insertions can touch a shared block.
+function patchTouchesBlock(text, blocks, lines, atEnd) {
   const source = text.split("\n");
+  if (source.at(-1) === "") source.pop();
   const offsets = [0];
   for (const line of source) offsets.push(offsets.at(-1) + line.length + 1);
-  const hunks = [[]];
+  const hunks = [{ anchor: "", body: [] }];
   for (const line of lines) {
-    if (line.startsWith("@@")) hunks.push([]);
-    else hunks.at(-1).push(line);
+    if (line.startsWith("@@")) hunks.push({ anchor: line.slice(3), body: [] });
+    else hunks.at(-1).body.push(line);
   }
+
+  // Each anchor and hunk consumes its original lines. If either cannot be located,
+  // we cannot establish that the patch leaves the shared blocks intact.
+  let cursor = 0;
   for (const hunk of hunks) {
-    const old = hunk.filter((s) => !s.startsWith("+")).map((s) => s.slice(1).trim());
+    if (hunk.anchor) {
+      const found = findPatchLines(source, cursor, [hunk.anchor]);
+      if (found < 0) return true;
+      cursor = found + 1;
+    }
+    const old = hunk.body.filter((s) => !s.startsWith("+")).map((s) => s.slice(1));
     if (!old.length) continue; // An addition without context appends at EOF.
-    for (let i = 0; i + old.length <= source.length; i++) {
-      if (!old.every((line, j) => source[i + j].trim() === line)) continue;
-      let at = i;
-      for (const line of hunk) {
-        const pos = offsets[at];
-        if (line.startsWith("+")) {
-          if (blocks.some((b) => b.start < pos && pos < b.end)) return true;
-        } else {
-          if (line.startsWith("-") && blocks.some((b) => b.start <= pos && pos < b.end)) return true;
-          at++;
-        }
+    cursor = findPatchLines(source, cursor, old, atEnd && hunk === hunks.at(-1));
+    if (cursor < 0) return true;
+    for (const line of hunk.body) {
+      const pos = offsets[cursor];
+      if (line.startsWith("+")) {
+        if (blocks.some((b) => b.start < pos && pos < b.end)) return true;
+      } else {
+        if (line.startsWith("-") && blocks.some((b) => b.start <= pos && pos < b.end)) return true;
+        cursor++;
       }
     }
   }
@@ -1501,7 +1522,7 @@ export function classifyEdit(tool, input, { cwd = null, ctx, settings = emptySet
         const after = sharedBlocks(input.content.replaceAll("\r\n", "\n")).map((b) => b.text);
         if (blocks.map((b) => b.text).join("\0") !== after.join("\0")) deny("D4", blockReason);
       } else if (blocks.length && tool === "apply_patch") {
-        if (patchTouchesBlock(current.replaceAll("\r\n", "\n"), blocks, input.lines)) deny("D4", blockReason);
+        if (patchTouchesBlock(current.replaceAll("\r\n", "\n"), blocks, input.lines, input.atEnd)) deny("D4", blockReason);
       } else if (blocks.length) {
         const text = current.replaceAll("\r\n", "\n");
         const edits = tool === "MultiEdit" && Array.isArray(input.edits) ? input.edits : [input];
