@@ -11,8 +11,8 @@
 //
 // It also writes the shared blocks in AGENTS.md: the text between each pair of `shared:<name>`
 // markers comes from the block file `open-pr` installs, so every repository says the same thing.
-// Where `scripts/guard.mjs` exists, it registers it as a PreToolUse and a PostToolUse hook in
-// `.claude/settings.json`, keeping every other key and hook, and checks `docs/agents/guard.md`.
+// Where `scripts/guard.mjs` exists, register it before calls in both tools and after edits in
+// Claude Code, keeping other hooks and settings. Also check `docs/agents/guard.md`.
 //
 //   node scripts/sync-agents.mjs          # rewrite the generated trees
 //   node scripts/sync-agents.mjs --check  # verify only; exit 1 if anything is stale
@@ -46,6 +46,7 @@ const blockTarget = "AGENTS.md";
 const blockSetting = "docs/agents/workspace.md";
 const blockSettingHeading = "## AGENTS.md blocks";
 const settingsTarget = ".claude/settings.json";
+const codexTarget = ".codex/hooks.json";
 const guardScript = "scripts/guard.mjs";
 const guardSettings = "docs/agents/guard.md";
 
@@ -323,7 +324,7 @@ function buildAgentsFile(root) {
   return renderSharedBlocks(readFileSync(targetPath, "utf8"), source, taken);
 }
 
-// --- Claude Code settings ------------------------------------------------------------------------
+// --- Guard registration --------------------------------------------------------------------------
 
 // Exec form: no shell, so no quoting, and Claude Code substitutes the placeholder in each argument.
 // `onFailure` stays unset, so a guard that cannot start blocks nothing.
@@ -342,6 +343,14 @@ export const managedHooks = {
     hooks: [guardHook()],
   },
   PostToolUse: { matcher: "Write|Edit|MultiEdit", hooks: [guardHook(["--post"])] },
+};
+
+// Codex starts the command in the session directory, which can be below the checkout root.
+const codexHooks = {
+  PreToolUse: {
+    matcher: "Bash|apply_patch",
+    hooks: [{ type: "command", command: `node "$(git rev-parse --show-toplevel)/${guardScript}" --codex`, timeout: 10 }],
+  },
 };
 
 const isObject = (value) =>
@@ -427,11 +436,15 @@ export function formatWidth(root = defaultRoot) {
   return 80;
 }
 
-// `.claude/settings.json` with the managed entries in place: a stale one is replaced where it
+// The project's settings with the managed entries in place: a stale one is replaced where it
 // stands, duplicates collapse into it, a missing one is appended, and the file is written as the
 // repository's formatter prints it (`formatJson`). When nothing changes, the text comes back as it
 // was, so a file formatted its own way is never rewritten.
 export function mergeClaudeSettings(raw, file = settingsTarget, { width = 80 } = {}) {
+  return mergeHooks(raw, file, managedHooks, width);
+}
+
+function mergeHooks(raw, file, registrations, width) {
   const text = raw === null ? null : normalizeNewlines(raw);
   let settings;
   try {
@@ -445,7 +458,7 @@ export function mergeClaudeSettings(raw, file = settingsTarget, { width = 80 } =
   if (!isObject(settings.hooks)) {
     throw new Error(`${file}: 'hooks' must be an object`);
   }
-  for (const [event, managed] of Object.entries(managedHooks)) {
+  for (const [event, managed] of Object.entries(registrations)) {
     const entries = settings.hooks[event] ?? [];
     if (!Array.isArray(entries)) {
       throw new Error(`${file}: 'hooks.${event}' must be an array`);
@@ -468,16 +481,6 @@ export function mergeClaudeSettings(raw, file = settingsTarget, { width = 80 } =
   }
   if (text !== null && JSON.stringify(settings) === before) return text;
   return formatJson(settings, width);
-}
-
-function buildClaudeSettings(root) {
-  if (!existsSync(path.join(root, guardScript))) return null;
-  const target = path.join(root, settingsTarget);
-  return mergeClaudeSettings(
-    existsSync(target) ? readFileSync(target, "utf8") : null,
-    settingsTarget,
-    { width: formatWidth(root) },
-  );
 }
 
 // Problems in `docs/agents/guard.md`, read by the repository's own guard's parser.
@@ -578,8 +581,14 @@ export function buildMirrors(root = defaultRoot) {
   const agentsFile = buildAgentsFile(root);
   if (agentsFile !== null) mirrors.set(blockTarget, agentsFile);
 
-  const claudeSettings = buildClaudeSettings(root);
-  if (claudeSettings !== null) mirrors.set(settingsTarget, claudeSettings);
+  if (existsSync(path.join(root, guardScript))) {
+    const width = formatWidth(root);
+    for (const [file, hooks] of [[settingsTarget, managedHooks], [codexTarget, codexHooks]]) {
+      const target = path.join(root, file);
+      const raw = existsSync(target) ? readFileSync(target, "utf8") : null;
+      mirrors.set(file, mergeHooks(raw, file, hooks, width));
+    }
+  }
 
   return mirrors;
 }
@@ -705,7 +714,7 @@ async function main(argv) {
 
   if (!check) {
     console.log(
-      `Synced ${count} generated file(s) (.codex/agents, .claude/skills, ${blockTarget} blocks, ${settingsTarget} hooks).`,
+      `Synced ${count} generated file(s) (.codex/agents, .claude/skills, ${blockTarget} blocks, ${settingsTarget} and ${codexTarget} hooks).`,
     );
     return guardStatus;
   }
@@ -719,7 +728,7 @@ async function main(argv) {
   console.error(
     `\n.codex/agents is generated from .claude/agents; .claude/skills from .agents/skills;\n` +
       `the marked blocks in ${blockTarget} from ${blockSource};\n` +
-      `the guard hooks in ${settingsTarget} from ${guardScript}.\n` +
+      `the guard hooks in ${settingsTarget} and ${codexTarget} from ${guardScript}.\n` +
       `Run '${regenerateCommand}' and commit the result.`,
   );
   if (process.env.GITHUB_ACTIONS === "true") {
