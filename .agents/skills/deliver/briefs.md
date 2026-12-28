@@ -64,15 +64,18 @@ the ticket's text again when it has changed.
 
 > Pull request #<pr> is open from `<branch>`. This is round <round>, for these problems:
 >
-> <each of `next.problems`: its name, link and evidence: the failing step and its first error, the
-> review finding, the conflicting files>
+> <each name in `next.problems`, with its link and the evidence you found: the failing step and its
+> first error, the review finding, the conflicting files. Read them again where you no longer have them>
 >
-> 1. Check out `<branch>`, and find the cause of each before changing anything.
+> 1. Check out `<branch>`, fetch, and fast-forward it to `origin/<branch>`: a merge of `main` found there
+>    is the run's own catch-up. If it cannot be fast-forwarded, return that. Then find the cause of each
+>    problem before changing anything.
 > 2. Fix it as the ticket settles it. For a conflict, merge `origin/main`; never rebase. A finding you
 >    can show to be wrong needs no change: return why.
 > 3. Have the new commits reviewed and their tests proven, as before.
 > 4. Follow `open-pr` again: it checks, pushes and refreshes the body.
 
 - **Return** also says, for each problem, what was done about it and in which commit, or why nothing was.
-- Before there is a pull request, the problem is that none was opened: say what is on the branch, and
-  have it finished as the **Implement** brief says.
+- Before there is a pull request, the problem is that none was opened. Find the ticket's branch
+  (`git branch --list "*/<n>-*"`), say what is on it, and have it finished as the **Implement** brief
+  says.

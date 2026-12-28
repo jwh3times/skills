@@ -96,7 +96,7 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   `scripts/consumer-drift.test.mjs` checks each listed skill, which `consumer-drift.mjs` reads
   from `HEAD`, not from the index.
 - `deliver` is installed here but stays off the shared install list, and so out of the consumers,
-  until #271 has proven it in both harnesses.
+  until #270 and #271 have proven it, one in each harness.
 - It also installs the `mattpocock/skills` snapshot its consumers do, so the flow's routes
   (`/diagnosing-bugs`, `/triage`, `/implement`) work here too. They are never edited here. Moving
   the snapshot is the `mattpocock/skills` command in `settings/agents-md.md`'s `shared-skills`
@@ -122,7 +122,7 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   lives in its skill's folder and installs with it, unlike the scripts above; its test sits in
   `scripts/` so the test does not install (`deliver.test.mjs` and
   `deliver-outcomes.test.mjs`, with their fake GitHub, `deliver-fakes.mjs`; the second also checks
-  that the skill's text names the script's own events and actions). A skill that runs
+  that the events, reasons and values in the skill's text are the script's own). A skill that runs
   another skill's helper names it under `metadata: helpers:` (`end-session/board.mjs`), and
   `npm run build` writes it a copy in its own folder. Edit only the source, `skills/end-session/board.mjs`; the copies are generated,
   and `npm run check` fails when one drifts, when a skill calls another skill's copy, or when a

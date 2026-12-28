@@ -123,7 +123,7 @@ run's grant is that yes, for what its tickets need.
    password, connection string, credential-bearing URL or `KEY=value` secret. A value-free
    reference to the secret store (`op://…`) is fine; a resolved value is an incident: stop and say
    so. Then run every `Companion commit checks` entry.
-3. **Ask** whether to commit and push, unless a delivery run's grant covers it. On a no, leave the changes uncommitted and report them.
+3. **Ask** whether to commit and push. On a no, leave the changes uncommitted and report them.
 4. **Commit and push** as the companion's own commit, never alongside an outer-repository commit.
    Before the push, `gh repo view <companion repository> --json visibility --jq .visibility` must
    print `PRIVATE`; otherwise stop. Push with a plain `git -C <companion> push`; never force-push.

@@ -25,7 +25,7 @@ layout the same way.
 `tldr` written 2026-11-26 (Decision 16), with no settings topic, and joined the shared install
 command, which each consumer takes at its next refresh. By 2026-11-27 every consumer had
 `what-next`, `land`, `dependabot`, `test-prover`, `ci-triage` and `records-audit` (the
-`consumer-drift` report at `e8d3c96`). `deliver` written 2026-12-28 (Decision 18, the
+`consumer-drift` report at `e8d3c96`). `deliver` written 2026-12-27 (Decision 18, the
 `delivery.md` catalog) and installed here only: it joins the shared install command once a full run
 is proven in both harnesses (#270, #271). Which consumers are behind `main`, and on what, is work
 state: the `consumer-drift` issue lists it while any is behind (Decision 10's drift report), and
@@ -311,7 +311,7 @@ has a default, taken from the `dev-flow` topic, and its heading is written only 
 | Hook: review before PR | NC's trigger table; PG's impact flags feeding the PR body |
 | Hook: issue-linkage warnings | LB (board, Track/Gate, private-tracker leak), PG, NC (`Closes #N`) |
 
-### `docs/agents/merging.md` — read by `land`, and its `Guide` by `dependabot` and `ci-triage`
+### `docs/agents/merging.md` — read by `land`, and its `Guide` by `dependabot`, `ci-triage` and `deliver`
 
 As built (2026-11-21, Decision 11): `settings/merging.md` holds `Guide`, `Merge command`,
 `Catch-up`, `Dependabot catch-up`, `Release workflow` and `Deploys`, beside each repository's own
@@ -1350,7 +1350,7 @@ per-project install and the shared scripts are recorded under Architecture.
         the user decides. Resuming one that is going takes it from its session, whose next report is
         refused. Every change is refused when the record is no longer the one it was worked out from,
         so a report still waiting on GitHub cannot take the run back.
-    - **The skill** (built 2026-12-28, skills#269) is `skills/deliver/SKILL.md`, what the main session
+    - **The skill** (built 2026-12-27, skills#269) is `skills/deliver/SKILL.md`, what the main session
       does at each action, with `briefs.md` beside it, what a subagent is told. It has not driven a
       real run yet: skills#270 and skills#271 prove it. Settled while building it:
       - **Only the user can invoke it**: `disable-model-invocation` for Claude Code,
@@ -1358,7 +1358,19 @@ per-project install and the shared scripts are recorded under Architecture.
       - **The table of outcomes is in the skill alone.** `open-pr` and `land` each say once, under "In a
         delivery run", what the grant answers in advance, and that every other stop or question goes
         back to the run as a reason. The brief of a subagent says the same for the skills that are not
-        ours (`implement`, `tdd`, `code-review`), which are never edited.
+        ours (`implement`, `tdd`, `code-review`), which are never edited. Beside the four answers #260
+        lists, the grant covers merging `main` into the run's own branch and committing what its work
+        left in the tree: `open-pr` asks about both.
+      - **Nothing can be parked after its merge**, since the script takes no `park` then. A step the user
+        has to take after a merge goes in the report, unless a deploy is not good without it, which
+        halts the run. So does a release or a deploy not finished after an hour.
+      - **A disagreement needs a second reviewer.** The session that lands the pull request does not
+        overrule a finding about correctness or security alone: it puts the author's reason to a
+        reviewer, and parks the ticket if the finding stands.
+      - **The run's own comments begin `Delivery run:`**, since they come from the owner's account, whose
+        comments otherwise count as the ticket.
+      - **Without the guard, or with GitHub out of reach, the run is left interrupted**, not halted, so
+        `/deliver resume` can go on once that is put right.
       - **Only the main session reports to the script.** The script cannot tell a subagent from it, and
         two writers could report the same thing twice. A subagent runs `prove-guard` and nothing else.
       - **The script parks tickets by itself**, at a limit or when a ticket is no longer ready, and answers

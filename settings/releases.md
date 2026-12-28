@@ -112,8 +112,6 @@ heading belong to this tag history.
 - **Default:** `none` with `Scheme: none`, where nothing is bumped. Otherwise there is none: the
   value records how closely the user reviews this repository's releases, so each repository
   writes its own.
-- **In a delivery run** (the `deliver` skill), its grant answers for a minor bump, whatever the value
-  is. A major one takes the approval the user gave when the run started.
 - **Discover:** the existing `open-pr` skill. Propose `when ambiguous`.
 
 ## Next-version command
