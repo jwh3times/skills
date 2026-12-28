@@ -943,6 +943,31 @@ const AGENTS = [
   "",
 ].join("\n");
 
+test("Codex matches repeated lines after the patch anchor and earlier hunks", () => {
+  const root = "/work/project";
+  const text = [
+    "# Rules", "", "Our own rule.", "",
+    "<!-- shared:flow -->", "", "  Example", "Shared text.", "<!-- /shared:flow -->",
+    "", "Example", "Shared text.", "",
+  ].join("\n");
+  const ctx = fakeCtx({ root, dirs: [`${root}/.git`], files: { [`${root}/AGENTS.md`]: text } });
+  const patch = (hunks) =>
+    codexCall(codexCalls.linux.edit, ctx, `*** Begin Patch\n*** Update File: AGENTS.md\n${hunks}\n*** End Patch`);
+
+  assert.equal(patch("@@ # Rules\n-"), null);
+  assert.equal(patch("@@ Shared text.\n-Shared text.\n+local"), null);
+  assert.deepEqual(rules(patch("@@ <!-- shared:flow -->\n-")), ["D4"]);
+  assert.equal(patch("@@ <!-- /shared:flow -->\n-Shared text.\n+local"), null);
+  assert.deepEqual(rules(patch("@@ Our own rule.\n-Shared text.\n+changed")), ["D4"]);
+  assert.equal(patch("@@\n <!-- /shared:flow -->\n+after\n@@\n-Shared text.\n+local"), null);
+  assert.equal(patch("@@\n-Shared text.\n+local\n*** End of File"), null);
+  assert.equal(patch("@@\n-Example  \n+local"), null);
+  assert.deepEqual(rules(patch("@@\n- Example\n+changed")), ["D4"]);
+  assert.equal(patch("@@\n-Example\n+local"), null);
+  assert.deepEqual(rules(patch("@@\n-  Example\n+changed")), ["D4"]);
+  assert.equal(patch("@@\n+before\n <!-- shared:flow -->"), null);
+});
+
 test("Codex patches distinguish protected replacements from edits and deny changes inside shared blocks", () => {
   const root = "/work/project";
   const patch = (body, session) => {

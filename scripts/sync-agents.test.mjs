@@ -485,6 +485,7 @@ test("Codex registration is checked, repaired beside other hooks and stable on t
     const other = { matcher: "Bash", hooks: [
       { type: "command", command: "node scripts/guard.mjs.backup" },
       { type: "command", command: "node my-scripts/guard.mjs" },
+      { type: "command", command: "echo node scripts/guard.mjs --codex" },
     ] };
     const stale = { matcher: "Bash", hooks: [{ type: "command", command: "node scripts/guard.mjs" }, own] };
     const before = JSON.stringify({ hooks: { PreToolUse: [other, stale], PostToolUse: [other] } });
