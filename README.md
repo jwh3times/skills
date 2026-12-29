@@ -54,10 +54,10 @@ into `main`. A run can merge its own pull requests without asking again.
    > A delivery run's grant covers the pull requests it opens.
 
 Install both sets of skills above and run `node scripts/sync-agents.mjs` to register the guard.
-Use auto mode in Claude Code or automatic approval review in Codex. In Codex, review and trust
-the hooks in `/hooks`. Every Claude Code `PreToolUse` hook must also cover the same calls in Codex.
-Preflight refuses to start if either list or the grant sentence is missing, the guard fails its
-check, or Codex lacks a matching hook.
+Use auto mode in Claude Code or automatic approval review in Codex. Both refuse to start if
+either list or the grant sentence is missing or the guard fails its check. Codex also refuses
+a run if a Claude Code `PreToolUse` hook lacks a matching registration for the same calls in
+Codex. Review and trust the Codex hooks in `/hooks`.
 
 Only the user starts a run, with `/deliver <spec or tickets>` in Claude Code or
 `$deliver <spec or tickets>` in Codex. After an interruption, type `/deliver resume` or

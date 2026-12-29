@@ -110,13 +110,9 @@ sync", "extra cleanup"); a repo settings file may list steps under a hook, which
 that point. A repository whose workflow differs in kind, not in values, keeps its own skill under its
 own name (e.g. `pressgolf-release`) rather than bending the shared one.
 
-**Install and update.**
-
-```bash
-# Install, and later update: the same command
-npx skills add jwh3times/skills -s end-session -s open-pr -a codex --copy -y
-node scripts/sync-agents.mjs                # regenerate .claude/skills/ and the AGENTS.md blocks
-```
+**Install and update.** Follow the [README installation steps](../README.md#install-and-later-update)
+for the full shared set. To update, repeat the same install commands and run
+`node scripts/sync-agents.mjs` to refresh the mirror and the shared blocks in `AGENTS.md`.
 
 Claude Code reads project skills only from `.claude/skills/` (2.1.310, tested 2026-10-26), so that
 mirror stays. `-a codex` makes the CLI write only `.agents/skills/`, leaving `sync-agents.mjs` the
