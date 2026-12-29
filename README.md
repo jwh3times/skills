@@ -42,7 +42,7 @@ second install command, for the `mattpocock/skills` snapshot every repository ru
 ### Unattended delivery
 
 `deliver` is written but not in the install command: it joins once a full delivery run has been proven
-in both harnesses. It has been in Claude Code (#270), and not yet in Codex (#271). Installing it
+in both harnesses. That is done in Claude Code (#270), and not yet in Codex (#271). Installing it
 starts nothing. A repository takes part only after its maintainer has done all of this on `main`:
 
 1. Written both lists of held paths in `docs/agents/delivery.md`, database migrations among those
