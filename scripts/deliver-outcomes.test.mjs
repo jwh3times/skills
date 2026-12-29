@@ -39,11 +39,23 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
     const started = run("start", ...only, "--repo", REPO, "--harness", "claude", "--session", "runner", "--permission-mode", "auto", "--guarded", clone, ...more);
     const record = path.join(clone, ".git", "deliver", "run.json");
     const fresh = readFileSync(record, "utf8");
+    // A green report needs a real commit on this clone's branch. The fake GitHub
+    // advertises that same commit until the test changes the pull request.
+    const heads = new Map();
+    const localHead = (number, branch) => {
+      const local = (...args) => execFileSync("git", args, { cwd: clone, input: "", encoding: "utf8" }).trim();
+      const tree = local("mktree");
+      const oid = local("-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", tree, "-m", `${branch} ${heads.size}`);
+      local("update-ref", `refs/heads/${branch}`, oid);
+      heads.set(number, oid);
+      return oid;
+    };
+    const originalHead = (number) => heads.get(number) ?? headOf(number);
     const event = (name, ticket, ...options) => {
       // Tests that are about something else leave this answer out.
       const answered = !ASKED.includes(name) || options.includes("--merge-refused") ? [] : ["--merge-refused", "no"];
       const pr = () => JSON.parse(readFileSync(record, "utf8")).tickets.find((entry) => entry.number === ticket)?.pr;
-      const at = name === "green" && !options.includes("--head") ? ["--head", headOf(pr() ?? prOf(ticket))] : [];
+      const at = name === "green" && !options.includes("--head") ? ["--head", originalHead(pr() ?? prOf(ticket))] : [];
       return run("event", name, "--session", "runner", ...(ticket === null ? [] : ["--ticket", ticket]), ...options, ...answered, ...at);
     };
     const stateOf = (number) => run("status").run.tickets.find((ticket) => ticket.number === number).state;
@@ -51,7 +63,8 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
     const steps = {
       started: (n) => event("started", n),
       opened: (n) => {
-        world.pulls.push(pull(prOf(n), { headRefName: `feat/${n}-widget` }));
+        const headRefName = `feat/${n}-widget`;
+        world.pulls.push(pull(prOf(n), { headRefName, headRefOid: localHead(prOf(n), headRefName) }));
         return event("opened", n, "--pr", prOf(n));
       },
       green: (n) => event("green", n),
@@ -72,7 +85,7 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
     };
     const land = (n) => upTo("settled", n);
     // Asks for the grant for a ticket's pull request, changing the given files, at its head.
-    const grant = (n, files, head = headOf(prOf(n))) => {
+    const grant = (n, files, head = originalHead(prOf(n))) => {
       if (files) Object.assign(world.pulls.find((entry) => entry.number === prOf(n)), { files, changedFiles: files.length });
       return run("grant", "--session", "runner", "--pr", prOf(n), "--head", head);
     };
@@ -84,7 +97,7 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
       upTo("green", n);
       return event("held", n, "--text", "it changes src/pages/home.tsx");
     };
-    fn({ base, clone, world, github, run, started, event, stateOf, steps, upTo, land, park, hold, grant, record, fresh });
+    fn({ base, clone, world, github, run, started, event, stateOf, steps, upTo, land, park, hold, grant, record, fresh, localHead });
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -189,7 +202,7 @@ for (const [stage, moves] of Object.entries(MOVES)) {
 }
 
 test("a pull request counts only when it is open, from here, to main, and names the ticket", () => {
-  withRun([issue(4), issue(5)], ({ world, event, steps, land, stateOf }) => {
+  withRun([issue(4), issue(5)], ({ world, event, steps, land, stateOf, localHead }) => {
     event("started", 4);
     const open = (number, options) => {
       world.pulls.push(pull(number, options));
@@ -205,7 +218,7 @@ test("a pull request counts only when it is open, from here, to main, and names 
     assert.throws(open(46, { ...named, author: null }), /#46 was opened by a deleted account/);
     for (const word of ["four", "4x"]) assert.throws(() => event("opened", 4, "--pr", word), new RegExp(word));
     assert.equal(stateOf(4), "implementing");
-    open(45, { body: "Part of #4" });
+    open(45, { body: "Part of #4", headRefOid: localHead(45, "topic") });
     assert.deepEqual(step(event("opened", "#4", "--pr", "#45")), ["check", 4]);
     // The ticket's merge is GitHub's word, not the agent's.
     event("green", 4);
@@ -299,18 +312,19 @@ test("the grant covers the run's own pull request, once it is ready to land and 
     assert.throws(() => grant(4), /#4 is open/, "its checks have not passed yet");
     event("green", 4);
     const before = readFileSync(record, "utf8");
-    assert.deepEqual(grant(4, ["src/widget.ts"]), { granted: true, ticket: 4, pr: 40, head: headOf(40), holds: [], text: null });
-    assert.equal(grant(4, null, headOf(40).toUpperCase()).granted, true);
+    const initial = world.pulls[0].headRefOid;
+    assert.deepEqual(grant(4, ["src/widget.ts"]), { granted: true, ticket: 4, pr: 40, head: initial, holds: [], text: null });
+    assert.equal(grant(4, null, initial.toUpperCase()).granted, true);
 
     const ask = (...options) => () => run("grant", ...options);
-    const [session, pr, head] = [["--session", "runner"], ["--pr", 40], ["--head", headOf(40)]];
+    const [session, pr, head] = [["--session", "runner"], ["--pr", 40], ["--head", initial]];
     assert.throws(ask(...pr, ...head), /--session/);
     assert.throws(ask(...session, ...head), /--pr/);
     assert.throws(ask(...session, ...pr), /--head/);
     assert.throws(ask(...session, ...pr, "--head", "bbbbbbb"), /40-character/);
     assert.throws(ask(...session, "--pr", "four", ...head), /--pr.*four/);
     assert.throws(ask("--session", "other", ...pr, ...head), /belongs to session runner/);
-    assert.throws(() => grant(4, null, sha(1)), /#40 was last reported green at b+40/);
+    assert.throws(() => grant(4, null, sha(1)), new RegExp(`#40 was last reported green at ${initial}`));
     world.pulls.push(pull(41, { headRefName: "feat/4-other" }));
     assert.throws(ask(...session, "--pr", 41, "--head", headOf(41)), /did not open pull request #41/);
     // What it was when the run opened it may have changed since.
@@ -369,41 +383,82 @@ test("the grant covers only the head last reported green, which GitHub has to co
   withRun([issue(4)], (kit) => {
     const { world, run, event, upTo, grant } = kit;
     upTo("opened", 4);
+    const initial = world.pulls[0].headRefOid;
     const green = (...options) => () => run("event", "green", "--session", "runner", "--ticket", 4, ...options);
     assert.throws(green(), /green needs --head/);
     assert.throws(green("--head", "bbbbbbb"), /40-character/);
     assert.throws(green("--head", `${headOf(40)}0`), /40-character/);
-    assert.throws(green("--head", sha(1)), /#40.*its head is b+40/);
+    assert.throws(green("--head", sha(1)), new RegExp(`#40.*its head is ${initial}`));
     event("green", 4);
     assert.equal(grant(4).granted, true);
     // Someone pushes: the new head is on GitHub, and the run never saw its checks pass.
     world.pulls[0].headRefOid = sha(2);
-    assert.throws(() => grant(4, null, sha(2)), /last reported green at b+40/);
+    assert.throws(() => grant(4, null, sha(2)), new RegExp(`last reported green at ${initial}`));
     assert.throws(() => grant(4), /its head is 0+2/);
     // A catch-up made it, so the run reports it green in turn.
+    world.parents[sha(2)] = [initial, sha(90)];
+    world.onMain[sha(90)] = "identical";
     assert.deepEqual(step(event("green", 4, "--head", sha(2).toUpperCase())), ["land", 4]);
     assert.deepEqual([grant(4, null, sha(2)).granted, grant(4, null, sha(2)).head], [true, sha(2)]);
     // After a fix, the old one no longer counts either.
     event("problem", 4, "--problem", "types");
     event("fixed", 4, "--text", "x");
-    world.pulls[0].headRefOid = sha(3);
-    event("green", 4, "--head", sha(3));
-    assert.throws(() => grant(4, null, sha(2)), /last reported green at 0+3/);
+    const fixed = kit.localHead(40, world.pulls[0].headRefName);
+    world.pulls[0].headRefOid = fixed;
+    event("green", 4, "--head", fixed);
+    assert.throws(() => grant(4, null, sha(2)), new RegExp(`last reported green at ${fixed}`));
     world.pulls[0].author = { login: "stranger" };
-    assert.throws(green("--head", sha(3)), /#40 was opened by stranger/);
+    assert.throws(green("--head", fixed), /#40 was opened by stranger/);
+  });
+});
+
+test("a green report cannot adopt an outside push", () => {
+  withRun([issue(4)], ({ world, event, stateOf }) => {
+    event("started", 4);
+    world.pulls.push(pull(40, { headRefName: "feat/4-widget", headRefOid: sha(9) }));
+    event("opened", 4, "--pr", 40);
+    event("green", 4, "--head", sha(9));
+    assert.equal(stateOf(4), "parked");
+  });
+  interrupted("open", ({ world, push, event, ticketOf }) => {
+    const local = push();
+    event("green", 4, "--head", local);
+    world.pulls[0].headRefOid = sha(9);
+    event("green", 4, "--head", sha(9));
+    assert.equal(ticketOf(4).why, "pull-changed");
+    assert.equal(ticketOf(4).head, local);
+  });
+});
+
+test("a changed head cannot be held on the previous checks", () => {
+  withRun([issue(4)], ({ world, upTo, event, stateOf }) => {
+    upTo("green", 4);
+    world.pulls[0].headRefOid = sha(9);
+    assert.throws(() => event("held", 4, "--text", "needs review"), /its head is/);
+    assert.equal(stateOf(4), "landing");
+  });
+});
+
+test("an open blocker still counts after its pull request lands", () => {
+  withRun([issue(4), issue(5, { blockedBy: [4] })], ({ world, land, event, stateOf }) => {
+    land(4);
+    world.issues[0].state = "OPEN";
+    event("started", 5);
+    assert.equal(stateOf(5), "parked");
   });
 });
 
 test("a push while the files are read is not granted", () => {
   withRun([issue(4)], ({ world, github, upTo, grant }) => {
     upTo("green", 4);
+    const initial = world.pulls[0].headRefOid;
     const { rest } = github;
     github.rest = (endpoint) => {
       const files = rest(endpoint);
       world.pulls[0].headRefOid = sha(9);
       return files;
     };
-    assert.throws(() => grant(4), /#40 is not at b+40: its head is 0+9/);
+    assert.throws(() => grant(4), new RegExp(`#40 is not at ${initial}: its head is 0+9`));
   });
 });
 
@@ -794,14 +849,7 @@ test("a ticket that is closed or gone when it starts is left out, and what waite
   });
 });
 
-test("what the run itself did to a blocker counts, whatever GitHub says of it", () => {
-  // Landed, though GitHub has not closed it.
-  const issues = [issue(4), issue(5, { blockedBy: [4] })];
-  withRun(issues, ({ land, event }) => {
-    land(4);
-    issues[0].state = "OPEN";
-    assert.deepEqual(step(event("started", 5)), ["implement", 5]);
-  });
+test("a blocker elsewhere or another reason to park counts in its own right", () => {
   // Only here: another repository's issue may have the same number.
   const elsewhere = [issue(4), issue(5)];
   withRun(elsewhere, ({ land, event, run }) => {
@@ -1126,8 +1174,10 @@ function interrupted(stage, fn, { issues = [issue(4), issue(5, { blockedBy: [4] 
 const opening = (world, options = {}) => world.pulls.push(pull(40, { headRefName: "feat/4-widget", ...options }));
 const MERGED = { state: "MERGED", mergeCommit: { oid: sha(4), parents: { totalCount: 2 } } };
 // The owner merges a ticket's pull request.
-const mergeFor = (world, number, mergedAt = null) =>
+const mergeFor = (world, number, mergedAt = null) => {
+  world.issues.find((entry) => entry.number === number).state = "CLOSED";
   Object.assign(world.pulls.find((entry) => entry.number === prOf(number)), { state: "MERGED", mergedAt, mergeCommit: { oid: sha(number), parents: { totalCount: 2 } } });
+};
 
 test("the session that resumes a run owns it, and the one before no longer does", () => {
   interrupted("implementing", ({ clone, run, resume, record }) => {
@@ -1240,7 +1290,7 @@ test("a pull request at a commit the run made has its checks looked at again, wh
     assert.deepEqual([ticketOf(4).state, ticketOf(4).why], ["parked", "pull-changed"]);
   });
   interrupted("landing", ({ run, push, resume, ticketOf }) => {
-    // Nothing is known of this head here but that the run reported it green.
+    // A green head has to be checked again on resume.
     const resumed = resume();
     assert.deepEqual([step(resumed), ticketOf(4).state, resumed.notes], [["check", 4], "open", []]);
     assert.match(resumed.changes[0], /#4 .*checks.*#40/);
@@ -1266,7 +1316,7 @@ test("a pull request at a commit the run made has its checks looked at again, wh
   interrupted("fixing", ({ push, resume }) => {
     push();
     const { next, notes } = resume();
-    assert.deepEqual(notes, [], "with no commit reported there is none to compare with");
+    assert.match(notes.join(), /last reported/);
     assert.deepEqual([next.action, next.problems, next.pr, next.branch], ["fix", ["types"], 40, "feat/4-widget"]);
   });
 });
@@ -1275,7 +1325,7 @@ test("a catch-up GitHub made on the run's branch is not someone else's push", ()
   const [caught, again, onMain] = [sha(71), sha(72), sha(73)];
   const at = (parents, wanted, message, compared = { [onMain]: "behind" }) => {
     interrupted("landing", ({ world, resume, ticketOf }) => {
-      Object.assign(world.parents, parents);
+      for (const [oid, refs] of Object.entries(parents)) world.parents[oid] = refs.map((ref) => ref === headOf(40) ? world.pulls[0].headRefOid : ref);
       Object.assign(world.onMain, compared);
       world.pulls[0].headRefOid = again;
       resume();
@@ -1853,14 +1903,26 @@ test("unfinished work in the checkout does not stop a resume, and is mentioned",
   }, { files: { "delivery.md": "## Held paths\n\nnone\n\n## Always held paths\n\nnone\n", "workspace.md": "## Private companion\n\n`private/`\n" } });
 });
 
-test("a red main is mentioned", () => {
+test("resume halts on a red main before an open pull request can land", () => {
+  interrupted("open", ({ world, push, run, resume }) => {
+    const head = push();
+    world.commits.unshift(commit("Merge pull request #3", [check("test", "FAILURE")], sha(91)));
+    const result = resume();
+    assert.equal(result.next.action, "halt");
+    assert.equal(result.run.halted.why, "main-red");
+    assert.match(result.run.halted.evidence, /test/);
+    assert.throws(() => run("event", "green", "--session", "second", "--ticket", 4, "--head", head), /halted/);
+  });
+});
+
+test("a red main halts resumed implementation", () => {
   interrupted("implementing", ({ world, resume }) => {
     world.commits.unshift(commit("Merge pull request #2", [check("test", null)], sha(90)));
     assert.deepEqual(resume().notes, [], "one still running is no news");
     world.commits.unshift(commit("Merge pull request #3", [check("test", "FAILURE")], sha(91)));
-    const { notes } = resume();
-    assert.equal(notes.length, 1);
-    assert.match(notes[0], /main is red: test.*main-red/);
+    const { next } = resume();
+    assert.equal(next.action, "halt");
+    assert.match(next.evidence, /main is red: test/);
   });
 });
 
