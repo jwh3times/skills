@@ -1232,7 +1232,8 @@ per-project install and the shared scripts are recorded under Architecture.
         `land` still reads the guide.
       - **In Codex, a hook that Claude Code runs before a tool call must run there too**, by script and
         by kind of call (shell commands, file edits, and any other its matcher names), or the run is
-        refused. The shared guard covers both kinds of call in both tools (skills#264).
+        refused. Preflight checks both `.claude/settings.json` and `.claude/settings.local.json`
+        against `.codex/hooks.json`. The shared guard covers both kinds of call in both tools (skills#264).
       - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
         `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
         the user answers, so there the reviewer in its `config.toml` is read as well.
@@ -1261,7 +1262,8 @@ per-project install and the shared scripts are recorded under Architecture.
         one during the run does not save its dependent: dependents are set aside by the blockers read
         at preflight, without another look at them.
       - **A merged ticket is `landed` at once**, and the next one waits until its release and deploys are
-        reported good. `main` that is still running, or has no check yet, makes the next ticket wait.
+        reported good. If the issue stays open, it still blocks tickets that depend on it.
+        `main` that is still running, or has no check yet, makes the next ticket wait.
       - **A refused merge halts under whatever name it is reported.** Every problem, park, hold and
         denied command has to answer `--merge-refused yes|no`, and a yes halts the run. The first
         versions looked for a refusal in the report's words. They missed "auto mode blocked the
@@ -1305,10 +1307,11 @@ per-project install and the shared scripts are recorded under Architecture.
         then, so an old one reopened since is refused too. That is checked again for each grant,
         since its base, body and state can change. It leaves out Dependabot without naming it. The same account opening one for that ticket in another session
         cannot be told apart.
-      - **Only the head last reported green is granted.** `green` takes the sha whose checks passed and
-        confirms it with GitHub, and `land` reports a head its own catch-up made in the same way. So a
-        commit someone else pushes in between is refused; comparing only with GitHub's head at that
-        moment would have let it through. Which head is green stays the agent's word.
+      - **Only the head last reported green can be granted or held.** `green` confirms the reported
+        sha with GitHub and checks whose commit it is, just as `resume` does below. An unknown head
+        parks the ticket. `land` reports a head its own catch-up made in the same way. Both `grant`
+        and `held` check that the pull request still belongs to the run and is at that head.
+        The agent still decides whether the checks passed.
       - **`merged` is taken while the checks run**, for a pull request someone else merged by then. It
         could otherwise only be parked, with what depends on it set aside.
       - **The run keeps the helper it started with**, copied beside the record. The checkout is often on
@@ -1326,8 +1329,8 @@ per-project install and the shared scripts are recorded under Architecture.
       - **It refuses what preflight refuses about the session** (no guard seen, a mode that could
         prompt, a hook missing in Codex), a merging guide that no longer allows runs, and any other
         checkout than the run's while that one exists, since the branch and uncommitted work are
-        there. A dirty tree or companion, or a red `main`, is only mentioned: an interrupted run
-        leaves the first, and the session looks into the second before it halts.
+        there. The script notes a dirty tree or companion because the interrupted run may have
+        left work there. A red `main` halts the run before work continues.
       - **Whose commit is on the branch is asked of the clone, not of GitHub's author names**: the
         maintainer's account is the run's too, and any name can be written into a commit. A head
         counts as the run's when its branch here holds it, when it was the last one reported, or when

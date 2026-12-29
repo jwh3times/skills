@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { runCommand } from "../skills/deliver/deliver.mjs";
-import { defaultContext, deliveryRun, evaluate } from "./guard.mjs";
+import { defaultContext, deliveryRun, evaluate, parseGuardSettings } from "./guard.mjs";
 import { check, comment, commit, fakeGitHub, GONE, GRANT, HELD, issue, MAIN, OWNER, REPO, TICKET } from "./deliver-fakes.mjs";
 
 const helper = path.join(import.meta.dirname, "..", "skills", "deliver", "deliver.mjs");
@@ -769,6 +769,20 @@ test("a run needs both held-path lists written down, and readable", () => {
     const always = "## Always held paths\n\nnone\n";
     assert.deepEqual(held(`## Held paths\n\nnone\n\n${always}`)[0], []);
     assert.deepEqual(held(null)[0], ["held-paths"]);
+    // The two helpers install separately. Keep the rules for continuation lines in step.
+    const rule = "- `^db/` - data";
+    for (const bad of ["  - `^second/` - data", "\t* item", "  1. item", "  `^second/` -- data"]) {
+      for (const prefix of ["", rule + "\n"]) {
+        const rules = prefix + bad;
+        assert.throws(() => parseGuardSettings("## Protected paths\n" + rules), /guard\.md:/);
+        for (const heading of ["Held paths", "Always held paths"]) {
+          const other = heading === "Held paths" ? "Always held paths" : "Held paths";
+          const [why, message] = held(`## ${heading}\n\n${rules}\n\n## ${other}\n\nnone`);
+          assert.deepEqual(why, ["held-paths"], rules);
+          assert.ok(message.includes(JSON.stringify(bad)), message);
+        }
+      }
+    }
     for (const [text, reason] of [
       [always, /## Held paths.*missing/],
       ["## Held paths\n\nnone\n", /## Always held paths.*missing/],
@@ -918,6 +932,10 @@ test("in Codex, a hook before a tool call that only Claude Code runs refuses the
     const guard = { command: "node", args: ["\${CLAUDE_PROJECT_DIR}/scripts/guard.mjs"] };
     const confirm = { command: 'node --experimental-strip-types "$CLAUDE_PROJECT_DIR/scripts/confirm.ts" || exit 2' };
     assert.deepEqual(refused(planIn("codex")), []);
+    register(".claude/settings.local.json", confirm);
+    assert.deepEqual(refused(planIn("claude")), []);
+    assert.deepEqual(refused(planIn("codex")), ["hooks"]);
+    register(".claude/settings.local.json");
     register(".claude/settings.json", guard, confirm);
     assert.deepEqual(refused(planIn("claude")), []);
     const none = planIn("codex");
@@ -984,6 +1002,11 @@ test("a run is refused until the merging guide holds the sentence that allows on
       "A delivery run's grant does not cover the pull requests it opens.",
       GRANT.replace(".", ", once the owner approves each."),
       `Never add "${GRANT}"`,
+      `Example:\n\n    ${GRANT}`,
+      `\t${GRANT}`,
+      `    - ${GRANT}`,
+      `-     ${GRANT}`,
+      `1.     ${GRANT}`,
       `\`\`\`\nNot yet.\n\n${GRANT}\n\`\`\``,
       `<!-- Not yet. ${GRANT} -->`,
       `<!--\nNot yet.\n\n${GRANT}\n-->`,
@@ -1010,6 +1033,7 @@ test("a run is refused until the merging guide holds the sentence that allows on
       GRANT,
       `- **Merge only when asked, and only the PR the request names.** ${GRANT}`,
       `- Merge when green.\n- ${GRANT}\n- Watch the release.`,
+      `-    ${GRANT}`,
       `Merge when green.\n\n**${GRANT}** It is new.`,
       GRANT.replace("covers the", "covers\n  the"),
       GRANT.replace("covers the", "covers\r\nthe"),
