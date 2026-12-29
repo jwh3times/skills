@@ -605,6 +605,9 @@ test("the plan forecasts holds, asks about the ones the maintainer can lift, and
     ]);
     assert.match(result.forecast, /forecast/);
     assert.match(result.questions[0].question, /^#3, #7 may change .* Otherwise it waits for you\. #7 would still wait for you: .*always held\.$/);
+    assert.match(result.questions[0].question, /which is held \(how the site looks is the maintainer's call\)\. Lift/, "without the reason's own full stop");
+    const bare = HELD.replace("how the site looks is the maintainer's call.", "see docs/site.md first");
+    assert.match(plan(fakeGitHub({ issues: [says(3, "Change src/pages/home.tsx.")], files: { "delivery.md": bare } }), "3").questions[0].question, /which is held \(see docs\/site\.md first\)\. Lift/, "and otherwise as written");
     const holds = (text, pattern) => {
       const list = `## Held paths\n\n- \`${pattern}\` — why.\n\n## Always held paths\n\nnone\n`;
       return plan(fakeGitHub({ issues: [says(3, text)], files: { "delivery.md": list } }), "3").tickets[0].likelyHeld.length;
