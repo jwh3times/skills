@@ -1202,6 +1202,9 @@ per-project install and the shared scripts are recorded under Architecture.
       user's word.
     - **Preflight** (built 2026-12-26, skills#265) is `deliver.mjs plan`, which changes nothing, and
       `start`, which makes the same checks again and records the run. Settled while building it:
+      - **The ordered tickets must match the preview** (skills#301). The session passes the displayed
+        `order` to `start` as `--preview`. If the list of tickets to deliver or their order changes,
+        the user sees a new plan before the run can start.
       - **`plan` returns every refusal at once**, each with how to clear it, and every question it can
         work out: none about lifting a path while the lists cannot be read. `start` fails instead.
       - **The settings come from the `main` commit whose checks are judged**, through GitHub, so an
@@ -1307,6 +1310,10 @@ per-project install and the shared scripts are recorded under Architecture.
         then, so an old one reopened since is refused too. That is checked again for each grant,
         since its base, body and state can change. It leaves out Dependabot without naming it. The same account opening one for that ticket in another session
         cannot be told apart.
+      - **Check the fetched head before advancing the ticket branch** (skills#301). Once the branch
+        contains an outside push, it can look like the run's own work. For each fix on a pull request,
+        `prepare-fix` checks the fetched commit as `green` does. The worker fast-forwards only to
+        that exact commit. Resuming a pending fix requires a fresh check.
       - **Only the head last reported green can be granted or held.** `green` confirms the reported
         sha with GitHub and checks whose commit it is, just as `resume` does below. An unknown head
         parks the ticket. `land` reports a head its own catch-up made in the same way. Both `grant`

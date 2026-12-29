@@ -36,7 +36,8 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
       writeFileSync(path.join(base, "answers.json"), JSON.stringify(answers));
       more.push("--answers", path.join(base, "answers.json"));
     }
-    const started = run("start", ...only, "--repo", REPO, "--harness", "claude", "--session", "runner", "--permission-mode", "auto", "--guarded", clone, ...more);
+    const inputs = [...only, "--repo", REPO, "--harness", "claude", "--session", "runner", "--permission-mode", "auto", "--guarded", clone];
+    const started = run("start", ...inputs, "--preview", run("plan", ...inputs).order.join(","), ...more);
     const record = path.join(clone, ".git", "deliver", "run.json");
     const fresh = readFileSync(record, "utf8");
     // A green report needs a real commit on this clone's branch. The fake GitHub
@@ -55,7 +56,7 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
       // Tests that are about something else leave this answer out.
       const answered = !ASKED.includes(name) || options.includes("--merge-refused") ? [] : ["--merge-refused", "no"];
       const pr = () => JSON.parse(readFileSync(record, "utf8")).tickets.find((entry) => entry.number === ticket)?.pr;
-      const at = name === "green" && !options.includes("--head") ? ["--head", originalHead(pr() ?? prOf(ticket))] : [];
+      const at = ["green", "prepare-fix"].includes(name) && !options.includes("--head") ? ["--head", originalHead(pr() ?? prOf(ticket))] : [];
       return run("event", name, "--session", "runner", ...(ticket === null ? [] : ["--ticket", ticket]), ...options, ...answered, ...at);
     };
     const stateOf = (number) => run("status").run.tickets.find((ticket) => ticket.number === number).state;
@@ -129,6 +130,7 @@ const EVENTS = {
   started: [],
   opened: ["--pr", 40],
   problem: ["--problem", "lint"],
+  "prepare-fix": [],
   fixed: ["--text", "reformatted"],
   green: [],
   held: ["--text", "it changes src/pages/home.tsx"],
@@ -150,6 +152,7 @@ const MOVES = {
   waiting: ["started", "park", "merge-refused", "main-red"],
   implementing: ["opened", "problem", "park", "bump", "merge-refused", "main-red"],
   open: ["problem", "green", "merged", "park", "bump", "merge-refused", "main-red"],
+  preparing: ["problem", "prepare-fix", "park", "bump", "merge-refused", "main-red"],
   fixing: ["problem", "fixed", "park", "bump", "merge-refused", "main-red"],
   landing: ["problem", "green", "held", "merged", "park", "merge-refused", "bump", "main-red"],
   merged: ["settled", "release-failed", "deploy-failed", "merge-refused", "main-red"],
@@ -160,7 +163,8 @@ const reach = {
   waiting: () => {},
   implementing: ({ upTo }) => upTo("started", 4),
   open: ({ upTo }) => upTo("opened", 4),
-  fixing: ({ upTo, event }) => (upTo("opened", 4), event("problem", 4, "--problem", "types")),
+  preparing: ({ upTo, event }) => (upTo("opened", 4), event("problem", 4, "--problem", "types")),
+  fixing: (kit) => (reach.preparing(kit), kit.event("prepare-fix", 4)),
   landing: ({ upTo }) => upTo("green", 4),
   merged: ({ upTo }) => upTo("merged", 4),
   finished: ({ upTo }) => upTo("settled", 4),
@@ -402,6 +406,7 @@ test("the grant covers only the head last reported green, which GitHub has to co
     assert.deepEqual([grant(4, null, sha(2)).granted, grant(4, null, sha(2)).head], [true, sha(2)]);
     // After a fix, the old one no longer counts either.
     event("problem", 4, "--problem", "types");
+    event("prepare-fix", 4, "--head", sha(2));
     event("fixed", 4, "--text", "x");
     const fixed = kit.localHead(40, world.pulls[0].headRefName);
     world.pulls[0].headRefOid = fixed;
@@ -409,6 +414,42 @@ test("the grant covers only the head last reported green, which GitHub has to co
     assert.throws(() => grant(4, null, sha(2)), new RegExp(`last reported green at ${fixed}`));
     world.pulls[0].author = { login: "stranger" };
     assert.throws(green("--head", fixed), /#40 was opened by stranger/);
+  });
+});
+
+test("301: a fix checks the fetched commit before advancing the branch", () => {
+  interrupted("open", ({ git, world, event, ticketOf }) => {
+    const pr = world.pulls[0];
+    const a = pr.headRefOid;
+    event("problem", 4, "--problem", "lint");
+    const outside = git("commit-tree", a + "^{tree}", "-p", a, "-m", "outside");
+    world.parents[outside] = [a];
+    pr.headRefOid = outside;
+    git("update-ref", "refs/remotes/origin/" + pr.headRefName, outside);
+    event("prepare-fix", 4, "--head", outside);
+    assert.equal(ticketOf(4).why, "pull-changed");
+    assert.equal(ticketOf(4).state, "parked");
+    assert.equal(git("rev-parse", pr.headRefName), a);
+    assert.throws(() => event("green", 4, "--head", outside), /#4/);
+  });
+});
+
+test("301: a fix accepts a verified merge of main and pins it for the worker", () => {
+  withRun([issue(4)], ({ world, upTo, event }) => {
+    upTo("opened", 4);
+    const pr = world.pulls[0];
+    const a = pr.headRefOid;
+    event("problem", 4, "--problem", "lint");
+    assert.throws(() => event("fixed", 4, "--text", "unchecked"), /prepare-fix/);
+    pr.headRefOid = sha(9);
+    world.parents[sha(9)] = [a, sha(8)];
+    world.onMain[sha(8)] = "identical";
+    assert.throws(() => event("prepare-fix", 4, "--head", a), /its head is/);
+    const { next } = event("prepare-fix", 4, "--head", sha(9));
+    assert.equal(next.fixHead, sha(9));
+    event("fixed", 4, "--text", "fixed");
+    event("problem", 4, "--problem", "types");
+    assert.throws(() => event("fixed", 4, "--text", "unchecked"), /prepare-fix/);
   });
 });
 
@@ -599,6 +640,7 @@ test("the same problem gets two fixes, and the ticket is parked when it survives
     for (const round of [1, 2]) {
       const { next } = event("problem", 4, "--problem", "Lint");
       assert.deepEqual([next.action, next.problems, next.round], ["fix", ["lint"], round]);
+      event("prepare-fix", 4);
       assert.deepEqual(step(event("fixed", 4, "--text", `try ${round}`)), ["check", 4]);
     }
     assert.deepEqual(run("next").next.fixedBefore, ["lint"], "so that the same problem gets the same name");
@@ -617,6 +659,7 @@ test("a ticket gets five rounds of fixes: green after the fifth lands it, and on
       upTo("opened", n);
       for (const round of [1, 2, 3, 4, 5]) {
         assert.equal(event("problem", n, "--problem", `problem ${round}`).next.action, "fix", `round ${round}`);
+        event("prepare-fix", n);
         event("fixed", n, "--text", "x");
       }
     };
@@ -646,10 +689,12 @@ test("nothing goes on while a problem waits for its fix, wherever it was found",
     for (const name of ["Lint", "types"]) assert.throws(() => event("problem", 4, "--problem", name, "--problem", "conflict"), new RegExp(`${name.toLowerCase()} already waits.*report fixed first`));
     assert.throws(() => event("problem", 4, "--problem", "conflict", "--text", "x"), /does not take --text/);
     assert.throws(() => event("green", 4), /#4/);
+    event("prepare-fix", 4);
     event("fixed", 4, "--text", "x");
     steps.green(4);
     // One found while landing takes it back to its checks.
     assert.deepEqual([event("problem", 4, "--problem", "conflict").next.round, stateOf(4)], [3, "open"]);
+    event("prepare-fix", 4);
     assert.deepEqual(step(event("fixed", 4, "--text", "x")), ["check", 4]);
   });
 });
@@ -1080,6 +1125,7 @@ test("the report says what became of every ticket, and what the run decided for 
     event("denied", 4, "--text", "git clean -xfd");
     steps.opened(4);
     event("problem", 4, "--problem", "lint", "--problem", "types");
+    event("prepare-fix", 4);
     event("fixed", 4, "--text", "reformatted");
     event("comment", 4, "--url", "https://example.test/1", "--how", "answered", "--text", "the spec asks for it");
     event("comment", 4, "--url", "https://example.test/2", "--how", "fixed");
@@ -1316,6 +1362,8 @@ test("a pull request at a commit the run made has its checks looked at again, wh
   interrupted("fixing", ({ push, resume }) => {
     push();
     const { next, notes } = resume();
+    assert.equal(next.fixHead, undefined);
+    assert.ok(next.then.includes("prepare-fix"));
     assert.match(notes.join(), /last reported/);
     assert.deepEqual([next.action, next.problems, next.pr, next.branch], ["fix", ["types"], 40, "feat/4-widget"]);
   });

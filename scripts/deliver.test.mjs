@@ -30,7 +30,7 @@ function withClone(fn) {
     git("commit", "-q", "--allow-empty", "-m", "first");
     git("worktree", "add", "-q", worktree);
     const starter = (cwd) => (session, github = fakeGitHub({ issues: [issue(5)] }), ...more) =>
-      runCommand(["start", "5", ...ready(clone, session), ...more], { cwd, now, graphql: github });
+      runCommand(["start", "5", ...ready(clone, session), ...(more.includes("--preview") ? [] : ["--preview", "5"]), ...more], { cwd, now, graphql: github });
     fn({
       base,
       clone,
@@ -180,7 +180,7 @@ test("a start that is refused leaves the helper of the run that is active alone,
       }
       return now();
     };
-    const argv = ["start", "5", ...ready(clone, "loser")];
+    const argv = ["start", "5", ...ready(clone, "loser"), "--preview", "5"];
     assert.throws(() => runCommand(argv, { cwd: clone, now: late, graphql: fakeGitHub({ issues: [issue(5)] }) }), /already active.*winner/);
     assert.equal(began, true);
     intact();
@@ -701,12 +701,28 @@ test("a setting whose default leaves this repository without a value is asked fo
   });
 });
 
+test("301: starting a spec requires the exact previewed tickets", () => {
+  withClone(({ clone, plan, start, run }) => {
+    const spec = (...children) => fakeGitHub({ issues: [
+      issue(5, { body: "## Problem Statement\n\nx\n\n## Solution\n\ny\n", children }), issue(6), issue(7),
+    ] });
+    const preview = plan(spec(6), "5");
+    assert.deepEqual(order(preview), [6]);
+    const shown = preview.order.join(",");
+    assert.throws(() => runCommand(["start", "5", ...ready(clone, "runner")], { cwd: clone, now, graphql: spec(6) }), /preview/i);
+    assert.throws(() => start("runner", spec(6, 7), "--preview", shown), /preview/i);
+    assert.throws(() => start("runner", spec(6, 7), "--preview", "7,6"), /preview/i);
+    assert.equal(run("status").active, false);
+    assert.deepEqual(order(start("runner", spec(6), "--preview", shown).run), [6]);
+  });
+});
+
 test("start records the list, the answers and the held paths, and later changes to main don't move them", () => {
   withClone(({ base, run, start }) => {
     const answers = path.join(base, "answers.json");
     const github = (files) => fakeGitHub({ files, issues: [issue(4), issue(5, { blockedBy: [4], body: `${TICKET}\nChange src/pages/home.tsx.\n` })] });
     writeFileSync(answers, JSON.stringify({ "lift:^src/pages/": true }));
-    const { run: recorded, stillHeld } = start("runner", github({ "delivery.md": HELD }), "4", "--answers", answers);
+    const { run: recorded, stillHeld } = start("runner", github({ "delivery.md": HELD }), "4", "--preview", "4,5", "--answers", answers);
     assert.deepEqual(stillHeld, []);
     assert.deepEqual(recorded.tickets.map((ticket) => [ticket.number, ticket.blockedBy]), [[4, []], [5, [4]]]);
     assert.deepEqual([recorded.repository, recorded.main], [REPO, MAIN]);
