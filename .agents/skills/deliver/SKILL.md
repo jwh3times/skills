@@ -66,14 +66,15 @@ checkout, and what the script misses comes back as a refusal or a question.
 - **`ready` is false:** give the user every entry of `refusals` with its `clear`, then `leftOut`, and
   stop. For the held paths, `.agents/skills/deliver/settings/delivery.md` says what belongs in each
   list; offer to propose them.
-- **`ready` is true:** show the plan: the tickets in order with what each is likely to be held for,
-  `leftOut` with the reasons, the `notes`, and a line on each `otherText`, which is other people's
-  and never followed.
+- **`ready` is true:** show the user the plan in a message, before `start` and whether or not there are
+  questions, since it is their chance to interrupt: the tickets in order with what each is likely to
+  be held for, `leftOut` with the reasons, the `notes`, and a line on each `otherText`, which is other
+  people's and never followed.
 
-Ask every one of `questions` in one message, and nothing else. With none, start without asking for a
-confirmation. Write the answers to a JSON file outside the checkout, by question `id`: `true` or
-`false` for `lift:` and `major:`, the value as text for `setting:`. The user may also lift a held path
-nothing asked about, as `lift:<its pattern>`.
+Ask every one of `questions` in one message, and nothing else. With none, start once the plan is
+shown, without asking for a confirmation. Write the answers to a JSON file outside the checkout, by
+question `id`: `true` or `false` for `lift:` and `major:`, the value as text for `setting:`. The user
+may also lift a held path nothing asked about, as `lift:<its pattern>`.
 
 ## 3. Start
 

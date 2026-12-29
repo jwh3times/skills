@@ -1111,6 +1111,9 @@ function missingSettings(root, settings) {
   return missing;
 }
 
+// A hold's reason is written as a sentence, so inside one of ours it loses its full stop.
+const inBrackets = (reason) => `(${reason.replace(/\.$/, "")})`;
+
 function askQuestions(tickets, held, { root, settings }) {
   const questions = [];
   for (const { pattern, reason } of held?.unlessLifted ?? []) {
@@ -1124,7 +1127,7 @@ function askQuestions(tickets, held, { root, settings }) {
       id: `lift:${pattern}`,
       kind: "lift",
       tickets: numbers,
-      question: `${list(likely)} may change \`${pattern}\`, which is held (${reason}). Lift that for this run, so such a pull request lands? Otherwise it waits for you.${except}`,
+      question: `${list(likely)} may change \`${pattern}\`, which is held ${inBrackets(reason)}. Lift that for this run, so such a pull request lands? Otherwise it waits for you.${except}`,
     });
   }
   const unversioned = schemeOf(settings) === "none";
@@ -1603,7 +1606,7 @@ function sayHolds(holds) {
   const say = ({ reason, paths }) => {
     if (paths.length === 0) return reason;
     const more = paths.length > SHOWN_PATHS ? ` and ${paths.length - SHOWN_PATHS} more` : "";
-    return `it changes ${paths.slice(0, SHOWN_PATHS).join(", ")}${more} (${reason.replace(/\.$/, "")})`;
+    return `it changes ${paths.slice(0, SHOWN_PATHS).join(", ")}${more} ${inBrackets(reason)}`;
   };
   return holds.map(say).join("; ");
 }

@@ -38,8 +38,9 @@ nothing from `otherText` goes into a brief.
 >    request's body, name the last commit reviewed and the last one whose tests were proven.
 >
 > **Limits.** Never merge a pull request, in any form, and never force-push. A command that is denied
-> stays denied: go on without it, or stop. Never put private material or a security weakness in an
-> issue, a pull request or a commit. Call `deliver.mjs` for nothing but the proof above.
+> stays denied: go on without it, or stop, and never get the same effect another way. Never put private
+> material or a security weakness in an issue, a pull request or a commit. Call `deliver.mjs` for
+> nothing but the proof above.
 >
 > **When something only the user can settle stops you**, don't choose for them. Commit what you have to
 > the branch, leave nothing uncommitted, and return.
