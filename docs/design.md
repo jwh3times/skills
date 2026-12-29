@@ -405,6 +405,12 @@ does not answer itself, so the universal git rules missed `cst reset --hard` and
 `cst git push --force`. Listed as a setting rather than built in, so the shared script names no
 consumer's tool; repository rules still match the command as written.
 
+The guard checks each command that `xargs` or `find` launches (skills#256). It cannot read the
+branch names in a pipe, so even `git branch --merged | xargs git branch -D` asks. With `-d`, Git
+itself checks the merge and the guard leaves the cleanup alone. A push that needs the current
+branch also asks when `GIT_DIR` or `--git-dir` points Git elsewhere. The branch in the working
+directory cannot tell the guard where that push will land.
+
 ### `docs/agents/delivery.md` — deliver-only
 
 As built (2026-12-26, Decision 18, skills#265): `settings/delivery.md` holds `Held paths` (held
