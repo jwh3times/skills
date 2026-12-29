@@ -131,9 +131,10 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   (`.agents/skills/<skill>/board.mjs`) only when every skill that installs it carries the helper.
   Any other topic refers to the command in a topic that does: **Filing drift** in
   `settings/issue-tracker.md` refers to the board command in `settings/human-follow-up.md`.
-  Two skills are exceptions, calling a helper in its own skill's folder without naming it: `lets-go`,
-  which needs `handoff` installed beside it for `handoff-map.mjs`, and `what-next`, which only reads
+  Three skills call a helper in its own skill's folder without naming it. `lets-go`
+  needs `handoff` installed beside it for `handoff-map.mjs`. `what-next` only reads
   through `handoff-map.mjs` and `deliver.mjs` and says what to do where one is missing.
+  `ci-triage` asks `land.mjs` which checks are required and continues if it gets no answer.
 - `test-prover` and `ci-triage` run in a forked subagent (`context: fork` in their frontmatter),
   and every forked skill and agent file takes `model: inherit`, never a pinned model (Decision 14
   in `docs/design.md`). A session that launches a subagent passes no model override either: the
