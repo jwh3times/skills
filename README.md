@@ -4,8 +4,8 @@
 
 Agent skills shared across jwh3times repositories, for Claude Code and Codex. Each skill's body is
 identical in every repository; what is specific to a repository lives in that repository's
-`docs/agents/` settings files, which each skill that needs them proposes and writes on its first
-run.
+`docs/agents/` settings files. Most skills propose missing settings on first run. The maintainer
+opts in to [unattended delivery](#unattended-delivery) separately.
 
 | Skill | Does |
 | --- | --- |
@@ -20,13 +20,13 @@ run.
 | `test-prover` | Proves a change's new tests in a scratch worktree: each runs on its own and matches a test, goes red with the fix reverted, and catches each changed guard being broken. Runs in a subagent of its own; `open-pr` runs it when a branch adds tests. |
 | `ci-triage` | Reads a red check, read-only: the failing step, the log's first error, the repository's known reds and `main`'s runs, and classes it known red, runner/infra, likely flake, real failure or unknown. Runs in a subagent of its own; `land` and `dependabot` run it. Reads `land`'s `land.mjs` for the required checks when `land` is installed beside it. |
 | `records-audit` | Audits the board, the trackers, the follow-up wiki and the changelog against each other, read-only, and names the fix for each finding; run it weekly. |
-| `deliver` | Takes a planned batch of ready tickets to landed pull requests without stopping for the user, one at a time: `/deliver <spec or tickets>`, and `/deliver resume` after an interruption. Only the user can start it. Not in the install command yet; see [Unattended delivery](#unattended-delivery). |
+| `deliver` | Takes a planned batch of ready tickets through implementation, review and merge one at a time. Only the user can start or resume a run. See [Unattended delivery](#unattended-delivery). |
 | `tldr` | Catches the user up in about ten lines: what the session did and why, what waits on them, and the next step, checked against the live state of its branches, PRs and issues. Read-only. |
 
 ## Install, and later update
 
 ```bash
-npx skills add jwh3times/skills -s end-session -s handoff -s lets-go -s open-pr -s land -s dependabot -s docs-updater -s what-next -s test-prover -s ci-triage -s records-audit -s tldr -a codex --copy -y
+npx skills add jwh3times/skills -s end-session -s handoff -s lets-go -s open-pr -s land -s dependabot -s docs-updater -s what-next -s test-prover -s ci-triage -s records-audit -s deliver -s tldr -a codex --copy -y
 node scripts/sync-agents.mjs   # mirror .agents/skills/ into .claude/skills/, write the AGENTS.md blocks
 ```
 
@@ -41,22 +41,28 @@ second install command, for the `mattpocock/skills` snapshot every repository ru
 
 ### Unattended delivery
 
-`deliver` is written but not in the install command: it joins once a full delivery run has been proven
-in both harnesses. That is done in Claude Code (#270), and not yet in Codex (#271). Installing it
-starts nothing. A repository takes part only after its maintainer has done all of this on `main`:
+The shared install includes `deliver`. To opt in, the maintainer must merge both changes below
+into `main`. A run can merge its own pull requests without asking again.
 
-1. Written both lists of held paths in `docs/agents/delivery.md`, database migrations among those
-   always held: [settings/delivery.md](settings/delivery.md) says what belongs there. `none` is an
-   answer, and has to be written.
-2. Put the sentence that file quotes into the merging guide, beside any rule that leaves merges to
-   the maintainer.
-3. Installed `open-pr`, `land`, `docs-updater`, `test-prover` and `ci-triage` beside it, with
-   `implement`, `code-review` and `diagnosing-bugs` from `mattpocock/skills`, and `guard.mjs`
-   registered as a hook.
+1. Create `docs/agents/delivery.md` with both `## Held paths` and `## Always held paths`.
+   List each path pattern and its reason as [settings/delivery.md](settings/delivery.md)
+   describes. Write `none` for an empty list. A user can lift a hold in the first list for one
+   run. Put database migrations in the second list, where holds cannot be lifted.
+2. Review the merging guide (`docs/agents/merging.md` unless its `## Guide` points elsewhere).
+   Add this exact sentence beside any rule reserving merges for the maintainer.
 
-`/deliver` checks the first two and that the guard is on, says what is missing, and refuses to start
-until it is there. Everything else in the development flow stays as it is: without `/deliver`, the
-user still starts every phase and approves every merge.
+   - A delivery run's grant covers the pull requests it opens.
+
+Install both sets of skills above and run `node scripts/sync-agents.mjs` to register the guard.
+Use auto mode in Claude Code or automatic approval review in Codex. Both refuse to start if
+either list or the grant sentence is missing or the guard fails its check. Codex also refuses
+a run if a Claude Code `PreToolUse` hook lacks a matching registration for the same calls in
+Codex. Review and trust the Codex hooks in `/hooks`.
+
+Only the user starts a run, with `/deliver <spec or tickets>` in Claude Code or
+`$deliver <spec or tickets>` in Codex. After an interruption, type `/deliver resume` or
+`$deliver resume` in the same clone. Outside a run, the user still starts every phase and
+approves every merge.
 
 ### Scripts
 

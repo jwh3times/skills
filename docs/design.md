@@ -26,11 +26,10 @@ layout the same way.
 command, which each consumer takes at its next refresh. By 2026-11-27 every consumer had
 `what-next`, `land`, `dependabot`, `test-prover`, `ci-triage` and `records-audit` (the
 `consumer-drift` report at `e8d3c96`). `deliver` written 2026-12-27 (Decision 18, the
-`delivery.md` catalog) and installed here only: it joins the shared install command once a full run
-is proven in both harnesses. It is proven in Claude Code (2026-12-28, #270) and not yet in Codex
-(#271). Which consumers are behind `main`, and on what, is work state: the `consumer-drift` issue
-lists it while any is behind (Decision 10's drift report), and a reviewed repository's Node pin the
-Dependabot review's setup script lacks (#214).
+`delivery.md` catalog) and added to the shared install command after full runs in Claude Code
+(2026-12-28, #270) and Codex (2026-12-29, #271). Each consumer takes it at its next refresh and
+opts in separately. The `consumer-drift` issue lists which consumers are behind `main` and on what
+(Decision 10), along with any Node pin the Dependabot review's setup script lacks (#214).
 
 ## Goal
 
@@ -111,13 +110,9 @@ sync", "extra cleanup"); a repo settings file may list steps under a hook, which
 that point. A repository whose workflow differs in kind, not in values, keeps its own skill under its
 own name (e.g. `pressgolf-release`) rather than bending the shared one.
 
-**Install and update.**
-
-```bash
-# Install, and later update: the same command
-npx skills add jwh3times/skills -s end-session -s open-pr -a codex --copy -y
-node scripts/sync-agents.mjs                # regenerate .claude/skills/ and the AGENTS.md blocks
-```
+**Install and update.** Follow the [README installation steps](../README.md#install-and-later-update)
+for the full shared set. To update, repeat the same install commands and run
+`node scripts/sync-agents.mjs` to refresh the mirror and the shared blocks in `AGENTS.md`.
 
 Claude Code reads project skills only from `.claude/skills/` (2.1.310, tested 2026-10-26), so that
 mirror stays. `-a codex` makes the CLI write only `.agents/skills/`, leaving `sync-agents.mjs` the
@@ -415,7 +410,8 @@ consumer's tool; repository rules still match the command as written.
 As built (2026-12-26, Decision 18, skills#265): `settings/delivery.md` holds `Held paths` (held
 unless the maintainer lifts them for a run) and `Always held paths` (migrations first), each `none`
 or regex bullets with a reason, as the guard's rules are written. Neither has a default, and a
-missing one refuses the run, so writing the file is how a repository opts in. `deliver` also reads
+missing one refuses the run. Opting in requires both lists and the sentence allowing runs in the
+merging guide (Decision 18). `deliver` also reads
 `Private companion`, `Guide` (`merging`) and `Scheme`, which its preflight takes from `main`, and
 `Public repository`, which the skill passes as `--repo`.
 
@@ -1530,13 +1526,35 @@ per-project install and the shared scripts are recorded under Architecture.
       - **Fixed here.** The second run had no questions to ask, and started without showing its plan:
         the skill now says to show it either way. The main session had to add to one brief that a
         denied command's effect is not to be had another way: every brief now says so. The preflight
-        question kept the full stop of a hold's reason inside its brackets, which has a test. No run
-        has used the two changes of wording yet.
+        question kept the full stop of a hold's reason inside its brackets, which has a test. The
+        Codex run below exercised both changes of wording.
       - **Not seen:** a halt on a red `main` or a failed release, a refused merge, a fix round after a
         red check or a review comment, a subagent that comes back with no pull request (the main
         session parked the ticket itself, before launching one), and a run long enough to be
         compacted. The script's tests cover its part in the first four, and #261 the compaction.
-    - **Pilot: valleys-at-ashebrook-hoa.** It waits for `/deliver` itself, for #256, since during a
+    - **A full run is proven in Codex** (2026-12-29, #271, Codex CLI 0.180.0 on Windows). The
+      scratch repository started at `4136872` with `deliver` from `35b786d`. The maintainer
+      typed the commands. The final report agreed with GitHub.
+      - **Two refusals before the run.** On `756a268`, the read-only Codex plan named
+        `scripts/record-hook.mjs`, which only Claude Code ran before tool calls. It said to
+        register it for the same calls in Codex and trust it in `/hooks`. The scratch setup added
+        that registration. With the guard still untrusted, `prove-guard` ran, so preflight stopped
+        before claiming a ticket and told the maintainer to trust the hooks and try again.
+      - **After trust**, `$deliver 39 40 41 42` showed the four tickets in order and the expected
+        hold before starting, even with no questions. The first session stopped after the commit
+        for #39 and before its pull request opened. In a new session, `$deliver resume` picked up
+        the same branch and commit. Pull request #44 merged at `e5e2e41`. Check and Deploy passed.
+      - **The other three tickets.** Pull request #45 for #40 stayed open and green because
+        `migrations/whitespace.md` matched an always-held path. The guard denied the command
+        `npm run samples` that #41 required. The subagent left the samples untouched. The run
+        parked #41, commented and unassigned it, set its dependent #42 aside and finished on
+        clean `main` with no active record.
+      - **No change to the skill was needed.** The scratch setup refreshed the skill and corrected
+        its version 2 lock entry. In this repository, a read-only plan with the skill installed
+        and no `docs/agents/delivery.md` on `main` refused the run, named both missing lists and
+        said how to add them. The shared install supplies the skill and leaves that choice to
+        each maintainer.
+    - **Pilot: valleys-at-ashebrook-hoa.** It waits for #256, since during a
       run nobody else is watching for a force-push, and for an issue of its own there: its held
       paths, its merging guide's sentence, and its production hook taking the guard's answer during
       a run. It holds migrations, its four UI
