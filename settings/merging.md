@@ -15,7 +15,7 @@ stale label, publishing an advisory's resolution), which `land` runs before the 
   `dependabot` reads its parts about dependency pull requests. `ci-triage` matches each red
   against its known reds, so each one is written with what identifies it (the check, the failing
   step, a line of its log) beside its remedy. `deliver` refuses to start unless the guide
-  contains the exact sentence in `settings/delivery.md`.
+  contains the exact sentence in `.agents/skills/deliver/settings/delivery.md`.
 - **Default:** `docs/agents/merging.md`, the file these settings live in.
 - **Discover:** the document `AGENTS.md` points to for merging or landing. Write the heading only
   when that is another file.
