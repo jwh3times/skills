@@ -96,7 +96,7 @@ whenever no ready issue exists. `/ask-matt` maps the flow itself.
   `scripts/consumer-drift.test.mjs` checks each listed skill, which `consumer-drift.mjs` reads
   from `HEAD`, not from the index.
 - `deliver` is installed here but stays off the shared install list, and so out of the consumers,
-  until #270 and #271 have proven it, one in each harness.
+  until #271 has proven it in Codex, as #270 did in Claude Code.
 - It also installs the `mattpocock/skills` snapshot its consumers do, so the flow's routes
   (`/diagnosing-bugs`, `/triage`, `/implement`) work here too. They are never edited here. Moving
   the snapshot is the `mattpocock/skills` command in `settings/agents-md.md`'s `shared-skills`

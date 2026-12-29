@@ -27,9 +27,10 @@ command, which each consumer takes at its next refresh. By 2026-11-27 every cons
 `what-next`, `land`, `dependabot`, `test-prover`, `ci-triage` and `records-audit` (the
 `consumer-drift` report at `e8d3c96`). `deliver` written 2026-12-27 (Decision 18, the
 `delivery.md` catalog) and installed here only: it joins the shared install command once a full run
-is proven in both harnesses (#270, #271). Which consumers are behind `main`, and on what, is work
-state: the `consumer-drift` issue lists it while any is behind (Decision 10's drift report), and
-a reviewed repository's Node pin the Dependabot review's setup script lacks (#214).
+is proven in both harnesses. It is proven in Claude Code (2026-12-28, #270) and not yet in Codex
+(#271). Which consumers are behind `main`, and on what, is work state: the `consumer-drift` issue
+lists it while any is behind (Decision 10's drift report), and a reviewed repository's Node pin the
+Dependabot review's setup script lacks (#214).
 
 ## Goal
 
@@ -1362,8 +1363,9 @@ per-project install and the shared scripts are recorded under Architecture.
         refused. Every change is refused when the record is no longer the one it was worked out from,
         so a report still waiting on GitHub cannot take the run back.
     - **The skill** (built 2026-12-27, skills#269) is `skills/deliver/SKILL.md`, what the main session
-      does at each action, with `briefs.md` beside it, what a subagent is told. It has not driven a
-      real run yet: skills#270 and skills#271 prove it. Settled while building it:
+      does at each action, with `briefs.md` beside it, what a subagent is told. A full run is proven
+      in Claude Code (skills#270, below), and not yet in Codex (skills#271). Settled while building
+      it:
       - **Only the user can invoke it**: `disable-model-invocation` for Claude Code,
         `allow_implicit_invocation: false` in `agents/openai.yaml` for Codex, and the body for both.
       - **The table of outcomes is in the skill alone.** `open-pr` and `land` each say once, under "In a
@@ -1504,6 +1506,31 @@ per-project install and the shared scripts are recorded under Architecture.
       requested a force-push with `--dry-run` and a patch to a generated skill. Both sessions
       returned the guard's D5 and D1 denials and left the mirror intact. Neither test repository
       had a remote. Use `/hooks` to review and trust the entry in each real checkout.
+    - **A full run is proven in Claude Code** (2026-12-28, #270, Claude Code 2.1.358 on Windows in
+      auto mode, Opus 5.6). The scratch repository had the skills and the guard as they were on
+      `main` at `c43e965`, a held path, a deploy workflow, a guard rule that asks, and the logging
+      hook. The user typed each command. No permission prompt came up in any of the three sessions,
+      and each final report matched GitHub.
+      - **The main run took a spec with five tickets.** Two landed. One was held, for its path, with
+        its pull request open and green. One was parked for a decision only the maintainer makes, and
+        the one depending on it was set aside. Preflight asked one question, whether to lift the hold.
+      - **It was interrupted and resumed.** The user closed the session while the first pull request
+        waited for its checks. `/deliver resume` in a new session, 25 minutes later, took that pull
+        request up where it was, landed it and went on.
+      - **The guard denied in the run and asked outside it.** A subagent was denied the command the
+        rule asks about, did not try it another way, and filed a follow-up for the maintainer. In
+        another session in the same clone, while the run was active, the same command asked the user.
+      - **Another account's comments were reported and not followed.** `github-actions[bot]` asked
+        for changes on a ticket and on a pull request. The run answered the second, reported both and
+        made neither change.
+      - **A second run halted on a failed deploy.** Its one ticket merged, the deploy failed, and the
+        run stopped without re-running it. It gave the evidence and the `git revert -m 1` command,
+        which was checked, without a commit, to give back the tree from before the merge.
+      - **One defect was found, and fixed here:** the preflight question kept the full stop of a
+        hold's reason inside its brackets.
+      - **Not seen:** a halt on a red `main` or a failed release, a refused merge, a fix after a red
+        check or a review comment, and a run long enough to be compacted. Only the script's tests
+        cover those, and #261 the compaction.
     - **Pilot: valleys-at-ashebrook-hoa.** It waits for `/deliver` itself, for #256, since during a
       run nobody else is watching for a force-push, and for an issue of its own there: its held
       paths, its merging guide's sentence, and its production hook taking the guard's answer during
