@@ -659,6 +659,12 @@ test("the guard visits exactly eight levels of launched commands", () => {
   assert.throws(() => at(9), /commands nested too deeply/);
 });
 
+test("a substitution can mix a here-string and a quoted heredoc", () => {
+  const input = "x=$(cat <<<word; cat <<'END'\n)\nEND\n)";
+  assert.deepEqual(splitCommands(input).map((command) => command.program), ["cat", "cat"]);
+  assert.deepEqual(rules(bash(input + "\ngit push -f")), ["D5"]);
+});
+
 test("256 a multiline here-string in a substitution leaves later commands intact", () => {
   assert.equal(bash("$(<<<x\n)\ngit push", { git: CLEAN }), null);
   assert.equal(bash("x=$(cat <<< hi\n)\ngit push origin feat"), null);
