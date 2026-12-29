@@ -1058,7 +1058,10 @@ function fenceEnd(text, { index, 0: opener, 1: indent, 2: bullets, 3: mark }) {
 // Whether the guide says so as a sentence of its own, in any paragraph or bullet, however it is
 // wrapped. Quoted, inside a longer sentence, in a code block or in a comment, it says nothing.
 function allowsRuns(guide) {
-  const text = shownText(guide.replaceAll("\r\n", "\n"));
+  // An ATX heading ends the paragraph even without a blank line. Indented lines
+  // immediately below it are code, and an unindented line can start fresh prose.
+  const text = shownText(guide.replaceAll("\r\n", "\n"))
+    .replace(/^ {0,3}#{1,6}(?: +.*)?$(?:\n {4}.*)*/gm, "\n");
   return text.split(/\n[ \t]*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/).some((block) => {
     // Four spaces at the start of a block or after a list marker and its space introduce code.
     const content = block.replace(LIST_ITEM, "");
@@ -1722,7 +1725,7 @@ const EVENTS = {
       const pull = readPull(github, ticket.pr);
       checkOwnPull(pull, ticket, options.head);
       if (knownHead(context, pull) === null) {
-        return park(context, "pull-changed", `pull request #${pull.number} is at ${pull.headRefOid}, a commit that is not known to be this run's`);
+        return parkChangedPull(context, pull);
       }
       Object.assign(ticket, { state: "landing", head: pull.headRefOid });
     },
@@ -1963,6 +1966,11 @@ function pullNotes(cwd, ticket, { number, headRefName, headRefOid, known }) {
   ];
 }
 
+function parkChangedPull(context, pull, reason) {
+  const detail = reason || `is at ${pull.headRefOid}, a commit that is not known to be this run's`;
+  return park(context, "pull-changed", `pull request #${pull.number} ${detail}`);
+}
+
 // Corrects what the record says of a ticket's pull request, and returns the one to go on with, with the
 // newest commit `known` to be the run's. None is returned when there is none, or when it decided what
 // becomes of the ticket.
@@ -1981,7 +1989,7 @@ function correctPull(context, main) {
   const changed = dropped ?? whyNotOwn(pull, ticket);
   const known = changed ? null : knownHead(context, pull);
   if (known === null) {
-    park(context, "pull-changed", `pull request #${number} ${changed || `is at ${pull.headRefOid}, a commit that is not known to be this run's`}`);
+    parkChangedPull(context, pull, changed);
     return null;
   }
   return { ...pull, known };

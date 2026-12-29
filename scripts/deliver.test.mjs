@@ -1003,6 +1003,9 @@ test("a run is refused until the merging guide holds the sentence that allows on
       GRANT.replace(".", ", once the owner approves each."),
       `Never add "${GRANT}"`,
       `Example:\n\n    ${GRANT}`,
+      `## Who can merge?\n    ${GRANT}`,
+      `   ###### Example?\n\t${GRANT}`,
+      `## Example\n    Never merge.\n    ${GRANT}`,
       `\t${GRANT}`,
       `    - ${GRANT}`,
       `-     ${GRANT}`,
@@ -1031,6 +1034,8 @@ test("a run is refused until the merging guide holds the sentence that allows on
     ]) assert.deepEqual(allows(text), ["merging-guide"], text);
     for (const text of [
       GRANT,
+      `## Delivery runs\n${GRANT}`,
+      `   ###### Example\n    First line.\n    Second line.\n${GRANT}`,
       `- **Merge only when asked, and only the PR the request names.** ${GRANT}`,
       `- Merge when green.\n- ${GRANT}\n- Watch the release.`,
       `-    ${GRANT}`,
