@@ -1203,8 +1203,8 @@ per-project install and the shared scripts are recorded under Architecture.
     - **Preflight** (built 2026-12-26, skills#265) is `deliver.mjs plan`, which changes nothing, and
       `start`, which makes the same checks again and records the run. Settled while building it:
       - **The ordered tickets must match the preview** (skills#301). The session passes the displayed
-        `order` to `start` as `--preview`. If a spec gains a child or the order changes, the user
-        sees a new plan before the run can start.
+        `order` to `start` as `--preview`. If the list of tickets to deliver or their order changes,
+        the user sees a new plan before the run can start.
       - **`plan` returns every refusal at once**, each with how to clear it, and every question it can
         work out: none about lifting a path while the lists cannot be read. `start` fails instead.
       - **The settings come from the `main` commit whose checks are judged**, through GitHub, so an
