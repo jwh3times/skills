@@ -193,6 +193,33 @@ test("classify names the outcome of a run", () => {
   assert.equal(classify({ exitCode: null, timedOut: true, zeroMatch: null, testCount: null }), "timeout");
 });
 
+test("#282: each proof has its own scratch folder outside the worktree until teardown", async (t) => {
+  const repo = fixtureRepo(t);
+  writeFileSync(path.join(repo, "drive.mjs"), "caller");
+  const first = await scratch(t, repo);
+  const second = await scratch(t, repo);
+  for (const proof of [first, second]) {
+    assert.ok(path.isAbsolute(proof.scratch ?? ""), "setup supplies a scratch path");
+    assert.ok(!proof.scratch.includes("\\"), "the path works in Git Bash");
+    assert.equal(path.dirname(proof.scratch), path.dirname(proof.root));
+    assert.notEqual(proof.scratch, proof.root);
+  }
+  const before = git(first.root, "status", "--porcelain");
+  const driver = path.join(first.scratch, "drive.mjs");
+  writeFileSync(driver, CHECK_CRLF, { flag: "wx" });
+  writeFileSync(path.join(second.scratch, "drive.mjs"), "other proof", { flag: "wx" });
+  const spec = path.join(first.scratch, "edit.json");
+  writeFileSync(spec, JSON.stringify({ file: "crlf.mjs", search: "value = 1", replace: "value = 3" }));
+  const result = await main(["edit", "--root", first.root, "--edit", spec, "--command", `node "${first.scratch}/drive.mjs"`]);
+  assert.equal(result.outcome, "green", result.tail);
+  assert.equal(bytes(first.root, "drive.mjs").toString(), "caller");
+  assert.equal(git(first.root, "status", "--porcelain"), before);
+  await main(["teardown", "--root", first.root]);
+  assert.equal(existsSync(first.scratch), false);
+  assert.equal(bytes(second.scratch, "drive.mjs").toString(), "other proof");
+  assert.equal(bytes(repo, "drive.mjs").toString(), "caller");
+});
+
 test("setup makes a scratch worktree at HEAD carrying the uncommitted work, and teardown removes it", async (t) => {
   const repo = fixtureRepo(t);
   writeFileSync(path.join(repo, "guard.mjs"), `${GUARD_FIX}// uncommitted\n`);
