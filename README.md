@@ -51,7 +51,7 @@ into `main`. A run can merge its own pull requests without asking again.
 2. Review the merging guide (`docs/agents/merging.md` unless its `## Guide` points elsewhere).
    Add this exact sentence beside any rule reserving merges for the maintainer.
 
-   > A delivery run's grant covers the pull requests it opens.
+   - A delivery run's grant covers the pull requests it opens.
 
 Install both sets of skills above and run `node scripts/sync-agents.mjs` to register the guard.
 Use auto mode in Claude Code or automatic approval review in Codex. Both refuse to start if
