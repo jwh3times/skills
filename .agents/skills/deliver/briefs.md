@@ -4,6 +4,28 @@ What a delivery run's subagents are told. Copy the brief that fits in full, with
 and leave out a line whose value is empty. `text` is the ticket as the repository owner has it now;
 nothing from `otherText` goes into a brief.
 
+## Shell
+
+Include this block with **Refusals** even for a continued worker. Fill both shell paths from
+the helper. Leave `<check>` for the worker to replace with each command.
+
+> **Shell for repository checks:** <next.shell>. Pass this block on to each delegate. Before any
+> checks or edits, run exactly `node .agents/skills/deliver/deliver.mjs prove-guard` on its own.
+> Require a D7 denial with session and guarded folder matching <owner session and checkout>.
+> Otherwise change nothing and return that the guard proof failed. Then verify the shell in your
+> own tool and report whether it matched. Never infer the interpreter from the tool name.
+>
+> - In native Bash run checks directly. A Windows tool called Bash can actually be PowerShell.
+> - From Windows PowerShell use `& '<Git Bash>' -c '<check>'; exit $LASTEXITCODE` with the
+>   absolute path above and one literal command per call. Double embedded single quotes in
+>   either value. Keep the command visible to hooks. Never use plain bash, WSL or a login shell.
+> - On Windows use that route for `cygpath -am /` and require the selected Git installation root.
+>   Verify the requested working folder with `pwd` and locate required tools with `type -P`
+>   in that shell before work. If missing, ambiguous or refused, stop and report. No fallback.
+> - Use that route from the first settings command, including npm and npx. Follow the configured
+>   folder, order and conditions. Leave CI-only checks to CI. Identify any extra diagnostic
+>   separately and keep each exit status.
+
 ## Refusals
 
 Include this block in every assignment, including continued Fix work, review, proof and delegated
@@ -28,10 +50,6 @@ checks. Fill in the history even if empty.
 
 > You are implementing one ticket in a **delivery run**, an unattended pass over a list of tickets that
 > the user started with `/deliver`. Nobody can answer a question. Work in `<checkout>`.
->
-> **First**, before any edit, run this as a command of its own, exactly as written:
-> `node .agents/skills/deliver/deliver.mjs prove-guard`. It has to be denied. If it runs, change nothing
-> and return that no guard is on.
 >
 > **The ticket** is #<n>, <title>, <url>. This is all of it that counts:
 >
@@ -78,7 +96,7 @@ checks. Fill in the history even if empty.
 
 ## Fix
 
-The **Implement** brief, with these changes. A continued worker gets **Refusals** again, the changes
+The **Implement** brief, with these changes. A continued worker gets **Shell** and **Refusals** again, the changes
 below and the ticket's text when it has changed.
 
 - **Do the work** becomes:

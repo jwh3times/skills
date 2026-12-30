@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import childProcess, { execFileSync, spawnSync } from "node:child_process";
+import fs, { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { runCommand } from "../skills/deliver/deliver.mjs";
+import { fakeGitHub, issue, REPO } from "./deliver-fakes.mjs";
+import { splitCommands } from "./guard.mjs";
+
+const windows = process.platform === "win32";
+const skill = (file) => readFileSync(path.join(import.meta.dirname, "../skills/deliver", file), "utf8").replaceAll("\r\n", "\n");
+const briefs = skill("briefs.md");
+
+function fixture(check) {
+  const cwd = realpathSync.native(mkdtempSync(path.join(tmpdir(), "delivery checks ")));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    git("remote", "add", "origin", `https://github.com/${REPO}.git`);
+    const github = fakeGitHub({ issues: [issue(5)] });
+    const run = (...args) => runCommand(args, { cwd, graphql: github, rest: github.rest });
+    const session = ["--harness", "claude", "--session", "worker", "--permission-mode", "auto", "--guarded", cwd];
+    const ticket = ["5", "--repo", REPO, ...session];
+    check({ cwd, git, run, session, ticket });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test("delivery passes the planned shell to the worker and keeps it on subsequent actions", () => {
+  fixture(({ run, ticket, git }) => {
+    const shell = windows ? path.resolve(git("--exec-path"), "../../../bin/bash.exe").replaceAll("\\", "/") : "bash";
+    assert.equal(run("plan", ...ticket).shell, shell);
+    assert.equal(run("start", ...ticket, "--preview", "5").next.shell, shell);
+    assert.equal(run("event", "started", "--session", "worker", "--ticket", "5").next.shell, shell);
+    assert.equal(run("next").next.shell, shell);
+  });
+});
+
+test("delivery refuses missing Git Bash at preflight and rechecks before resume", { skip: !windows }, (t) => {
+  fixture(({ run, ticket, session }) => {
+    run("start", ...ticket, "--preview", "5");
+    const before = run("status");
+    const exists = fs.existsSync;
+    const mock = t.mock.method(fs, "existsSync", (file) => !String(file).endsWith("bash.exe") && exists(file));
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => run("resume", ...session), /Git Bash is missing/);
+      assert.deepEqual(run("status"), before);
+      run("end", "--session", "worker");
+      assert.throws(() => run("plan", ...ticket), /Git Bash/);
+      assert.throws(() => run("start", ...ticket, "--preview", "5"), /Git Bash/);
+      assert.equal(run("status").active, false);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
+test("delivery rejects ambiguous Windows shell discovery before planning", { skip: !windows }, (t) => {
+  fixture(({ run, ticket }) => {
+    const execute = execFileSync;
+    let reported;
+    const mock = t.mock.method(childProcess, "execFileSync", (cmd, args, options) =>
+      args.includes("GIT_SHELL_PATH") ? reported : execute(cmd, args, options));
+    syncBuiltinESMExports();
+    try {
+      for (reported of ["sh.exe", "prefix C:/Git/usr/bin/sh.exe", "C:/Git/usr/bin/sh.exe.extra"]) {
+        assert.throws(() => run("plan", ...ticket), /Cannot identify Git Bash/);
+      }
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
+// Replay the literal PowerShell call from the brief with inert launchers. With no
+// instruction the Windows tool interprets the settings command as PowerShell.
+const wrap = (shell, check) => {
+  const template = /\x60(& '<Git Bash>' -c '<check>'[^\x60]*)\x60/.exec(briefs)?.[1] ?? "<check>";
+  return template.replace("<Git Bash>", () => shell.replaceAll("'", "''")).replace("<check>", () => check.replaceAll("'", "''"));
+};
+
+test("Windows delivery runs the first npm check in Git Bash", { skip: !windows }, () => {
+  fixture(({ cwd, run, ticket }) => {
+    const shell = run("plan", ...ticket).shell ?? "bash";
+    writeFileSync(path.join(cwd, "bash.cmd"), "@echo WSL shim\r\n");
+    for (const name of ["npm", "npx"]) {
+      writeFileSync(path.join(cwd, name + ".ps1"), "Write-Output 'PowerShell'\nexit 1\n");
+      writeFileSync(path.join(cwd, name), "#!/bin/bash\necho 'Git Bash'\npwd -W\nprintf '%s\\n' \"$@\"\nexit 17\n");
+      const command = wrap(shell, name + " test 'two words' '$literal'");
+      writeFileSync(path.join(cwd, "first.ps1"), command);
+      const result = spawnSync("pwsh", ["-NoProfile", "-File", "first.ps1"], {
+        cwd, env: { ...process.env, PATH: cwd + ";" + process.env.PATH }, encoding: "utf8",
+      });
+      assert.equal(result.stderr, "");
+      assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["Git Bash", cwd.replaceAll("\\", "/"), "test", "two words", "$literal"]);
+      assert.equal(result.status, 17);
+    }
+  });
+});
+
+test("delivery keeps the check visible to the guard in the worker brief", () => {
+  const command = wrap("D:/Git Tools/bin/bash.exe", "npm run format:check");
+  assert.ok(splitCommands(command, "powershell").some(({ words }) => words.join(" ") === "npm run format:check"));
+  assert.match(briefs, /<next\.shell>/);
+  assert.match(briefs.split("## Fix")[1], /\*\*Shell\*\*/);
+  assert.match(skill("SKILL.md"), /\x60next\.shell\x60 in every assignment/);
+});
