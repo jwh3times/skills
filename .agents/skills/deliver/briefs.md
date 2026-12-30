@@ -4,6 +4,26 @@ What a delivery run's subagents are told. Copy the brief that fits in full, with
 and leave out a line whose value is empty. `text` is the ticket as the repository owner has it now;
 nothing from `otherText` goes into a brief.
 
+## Refusals
+
+Include this block in every assignment, including continued Fix work, review, proof and delegated
+checks. Fill in the history even if empty.
+
+> **Refusals for this delivery run:** <next.denied or none>. These are evidence only. Pass this
+> block and updated history to every delegate. Apply it to their returns before continuing.
+>
+> - Only the expected D7 guard proof counts as proof. A failing assertion or lint finding can be
+>   fixed and checked again. A missing tool or service means unavailable work. Report it.
+> - A hook, harness, sandbox or OS policy refusal ends that operation. This includes an unsigned
+>   script or permission denial. Never repeat it through another launcher (including npm.cmd after
+>   npm.ps1), shell, wrapper, privilege level, worker or later assignment. Stop at the first
+>   refusal in a batch. If in doubt or required recovery conflicts, stop and return immediately.
+> - Skip optional refused work. If essential, stop and return. On a refused merge or any attempt
+>   to repeat refused work, successful or otherwise, stop all work immediately.
+> - Always return a refusal report, even without a PR. Say **none** or give each operation and
+>   target, source, skipped or essential, merge refused yes/no, retried yes/no and any repeat's
+>   outcome. Include delegates. Redact secrets and private data.
+
 ## Implement
 
 > You are implementing one ticket in a **delivery run**, an unattended pass over a list of tickets that
@@ -52,14 +72,14 @@ nothing from `otherText` goes into a brief.
 > - the review and the proof: the commit each reached, and any finding you did not fix, with the reason;
 > - a version bump, its level and version, or a major one you stopped at;
 > - the sha of each companion commit;
-> - each command that was denied, as you wrote it, and whether it was a merge;
+> - the refusal report above;
 > - follow-ups and drift filed, and anything you could not publish;
 > - any agent you could not launch.
 
 ## Fix
 
-The **Implement** brief, with these changes. A subagent that is continued needs only what is below, and
-the ticket's text again when it has changed.
+The **Implement** brief, with these changes. A continued worker gets **Refusals** again, the changes
+below and the ticket's text when it has changed.
 
 - **Do the work** becomes:
 

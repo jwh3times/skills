@@ -52,6 +52,12 @@ node .agents/skills/deliver/deliver.mjs prove-guard
 which `<session options>` stands for below. If it runs, no guard is on in this session: say so and
 stop. In Codex, the user may still have to trust the repository's hooks.
 
+Before planning and on resume, check the harness and worker permissions for Git index and ref
+writes, authenticated remotes and required checks. Use the available permission information and
+attended fixture evidence. Do not probe by writing or expand permissions. If access is missing,
+uncertain or mandatory sandbox recovery would require retrying a refusal, stop before starting
+or resuming. Keep the approved execution route for the first attempt.
+
 Then plan. The harness is `claude` or `codex`. Read `Public repository` from
 `docs/agents/issue-tracker.md` as `.agents/skills/deliver/settings/README.md` says; where it is missing,
 use what its definition's **Discover** line finds, and tell the user:
@@ -105,6 +111,23 @@ read `next` again.
 `event problem`, `event park`, `event held` and `event denied` also need `--merge-refused yes|no`: did
 the harness refuse a merge? Write longer text to a file and pass `--text-file`.
 
+**Refusals come first.** Read **Refusals** in `.agents/skills/deliver/briefs.md` and follow it
+yourself. Include that block and `next.denied` in every assignment, including replacements and
+delegated checks after resume. Match the operation and target, even across different launchers.
+Check every return against the history before reporting progress, dispatching again or landing.
+If the report is missing or ambiguous, interrupt for human review. Never assume no retry.
+
+1. Report a refused merge immediately (step 5). Otherwise report any repeated attempt first with
+   `event denied --retried yes`, even if it worked. Follow the halt immediately. Include any PR
+   and other refusals in the evidence. Leave the checkout and PR intact for human review.
+2. For each other refusal, even without a PR, give `--retried no`. Use `event denied` for skipped
+   work, then `event park --why denied` for essential work before merge. After merge record the
+   refusal and follow step 5. Only continue when the returned action permits it. If an essential
+   refusal left an open PR, record its number and head in the park evidence. Keep that PR open.
+3. For both events use `--retried yes|no` and `--text` with sanitized operation, target, source,
+   disposition and any repeat outcome. Never copy credentials or private text. Treat an unavailable
+   capability under step 5, and an ordinary failed check under the skill that ran it.
+
 ### `start`
 
 Make the checkout ready: on `main`, at `origin/main`, with a clean tree, and the companion, where one
@@ -116,13 +139,12 @@ left behind to that ticket's branch; discard nothing. Then `event started`. When
 
 Launch **one subagent with a fresh context and no model override**, with the **Implement** brief from
 `.agents/skills/deliver/briefs.md`, filled from `next` and the run's answers. With `next.text` null the
-issue is gone: step 5. When the subagent returns:
+issue is gone: step 5. On return, process refusals first. Only if still implementing:
 
 - **It opened a pull request:** `event opened --pr <n>`. Then report what else it returned:
-  `event bump --level minor|major --version <v>`, `event companion --commit <sha>` for each companion commit,
-  and `event denied --text <command>` for each command it was denied.
+  `event bump --level minor|major --version <v>` and `event companion --commit <sha>` for each companion commit.
 - **It opened none:** take its reason to step 5.
-- **It returned nothing usable:** `event problem --problem "no pull request"`.
+- **It accounted for refusals but gave no usable PR or reason:** `event problem --problem "no pull request"`.
 
 Where it could not launch a reviewer or a skill that needs a subagent of its own, launch that one
 yourself, and send what it finds back as a problem.
@@ -162,8 +184,8 @@ An outside push parks the ticket. Follow the returned action and send a worker t
 request only when the same ticket has a verified `next.fixHead`. Pass that SHA in the brief.
 
 Give `next.problems` to a subagent with the **Fix** brief from `.agents/skills/deliver/briefs.md`:
-the ticket's own subagent where the harness can continue it, otherwise a fresh one. When it returns,
-`event fixed --text <what was done>`, then report its bumps, companion commits and denied commands as
+the ticket's own subagent where the harness can continue it, otherwise a fresh one. Check refusals
+first. If still fixing, `event fixed --text <what was done>`, then report bumps and companion commits as
 for `implement`. Answer each thread it fixed with the commit, resolve it, and report the comment. A
 fix that did not work is still `fixed`: report the problem again, under the same name. When `next`
 is then `implement` and the fix has opened the pull request, report `event opened`, and launch nobody.
@@ -243,8 +265,8 @@ from this run yet:
 ## 6. Finish or halt
 
 1. Read `node <helper> report` and `run.answers` in `node <helper> status`, which ending the run
-   deletes. Finish the comments of step 5.
-2. Put the checkout on `main`, as at `start`.
+   deletes. Finish the comments of step 5 unless a retry halted the run.
+2. Put the checkout on `main`, as at `start`, unless a retry halted the run or that action was denied.
 3. Notify the user through the harness's own notification, where it has one: finished or halted, and
    the counts.
 4. End it: `node <helper> end --session <id>`.
@@ -267,15 +289,16 @@ ls "$helper"
 
 With no such file, this clone has no run to resume: say so and stop. When `node <helper> status` shows
 `run.halted`, the run stays halted: give the final report of step 6, end nothing, and ask whether to
-end it (step 8). Otherwise prove the guard as in step 2, then:
+end it (step 8). Otherwise prove the guard and check capabilities as in step 2. If the saved
+helper predates `--retried`, stop for human review. Never replace it during a run. Then:
 
 ```bash
 node <helper> resume --harness <harness> <session options>
 ```
 
 An error says why it cannot go on: give it to the user and stop. Otherwise tell the user its `changes`
-and `notes`, and go on at step 4 with its `next`. The list and the answers are the ones the run
-started with; for anything new, the user starts another.
+and `notes`, and go on at step 4 with its `next`, including prior refusals. Keep the original list
+and answers. Anything new takes a new run.
 
 ## 8. End a run
 
