@@ -1240,6 +1240,14 @@ per-project install and the shared scripts are recorded under Architecture.
       - **A permission mode that could prompt refuses the run**: in Claude Code anything but `auto`,
         `dontAsk` and `bypassPermissions`. Codex reports `default` whether its automatic reviewer or
         the user answers, so there the reviewer in its `config.toml` is read as well.
+      - **Choose the shell before the first check** (skills#310). On Windows, PowerShell may
+        select an unsigned `npm.ps1` and a bare `bash` may start WSL. The helper finds Git for
+        Windows through `git var GIT_SHELL_PATH` and requires that installation's `bin/bash.exe`.
+        Elsewhere it selects `bash`. The plan names the shell, each assignment carries it in
+        `next.shell`, and a resume finds it afresh. Each worker checks its standalone guard proof
+        against the owner's session and checkout, then verifies the shell and tools before work.
+        Native Bash runs the checks directly. From PowerShell the worker calls Git Bash with
+        one literal check at a time so hooks can inspect it and the caller gets its exit status.
     - **Outcomes** (built 2026-12-27, skills#266): the agent reports what happened with
       `deliver.mjs event`, one event at a time, and the answer is the next action, so no limit
       depends on an agent counting. The events and actions are listed at the top of the script. A
