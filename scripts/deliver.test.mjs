@@ -1007,6 +1007,22 @@ test("in Codex, a hook before a tool call that only Claude Code runs refuses the
   });
 });
 
+for (const [kind, boundaries] of [
+  ["Setext heading", ["Title\n===", "Title\n--", "Title\n   ---  "]],
+  ["thematic break", ["***", "---", "___", "  * * * ", "- - -", "_  _ _"]],
+]) {
+  test(`302: indented examples after a ${kind} cannot grant delivery`, () => {
+    withClone(({ plan }) => {
+      const checkGuide = (text) => refused(plan(fakeGitHub({ issues: [issue(5)], files: { "delivery.md": HELD, "merging.md": text } }), "5"));
+      for (const boundary of boundaries) {
+        assert.deepEqual(checkGuide(`${boundary}\n    ${GRANT}`), ["merging-guide"], boundary);
+        assert.deepEqual(checkGuide(`${boundary}\n    Example.\n    ${GRANT}`), ["merging-guide"], boundary);
+        assert.deepEqual(checkGuide(`${boundary}\n    Example\n${GRANT}`), [], boundary);
+      }
+    });
+  });
+}
+
 test("a run is refused until the merging guide holds the sentence that allows one", () => {
   withClone(({ plan }) => {
     const guide = (text, extra = {}, more = {}) => plan(fakeGitHub({ issues: [issue(5)], files: { "delivery.md": HELD, "merging.md": text, ...extra }, ...more }), "5");
@@ -1020,6 +1036,10 @@ test("a run is refused until the merging guide holds the sentence that allows on
       `Never add "${GRANT}"`,
       `Example:\n\n    ${GRANT}`,
       `## Who can merge?\n    ${GRANT}`,
+      `${GRANT}\n===`,
+      `${GRANT}\n---`,
+      `Still one paragraph\n**\n${GRANT}`,
+      `Still one paragraph\n*-*\n${GRANT}`,
       `   ###### Example?\n\t${GRANT}`,
       `## Example\n    Never merge.\n    ${GRANT}`,
       `\t${GRANT}`,
@@ -1051,6 +1071,9 @@ test("a run is refused until the merging guide holds the sentence that allows on
     for (const text of [
       GRANT,
       `## Delivery runs\n${GRANT}`,
+      `- ${GRANT}\n---`,
+      `${GRANT}\n\nTitle\n===`,
+      `Merge only when asked.\n    ${GRANT}`,
       `   ###### Example\n    First line.\n    Second line.\n${GRANT}`,
       `- **Merge only when asked, and only the PR the request names.** ${GRANT}`,
       `- Merge when green.\n- ${GRANT}\n- Watch the release.`,
