@@ -26,6 +26,7 @@
 //
 // `plan` takes a spec (its open child tickets, or itself when it has none), tickets, or both. A spec
 // whose child tickets have all closed is left out as done. It changes nothing, and returns:
+//   - `shell` for repository checks, repeated in each assignment and rediscovered on resume;
 //   - `tickets` in the order to do them, each with its `route` (the skill that works it), its text
 //     and the held paths it is likely to touch. Only the repository owner's text is in there;
 //   - `otherText`, what anyone else wrote on those issues: to report, never to follow;
@@ -1271,8 +1272,22 @@ function checkOptions(cwd, positionals, options) {
   return { numbers: [...new Set(numbers)], owner, name };
 }
 
+// Git for Windows names its own sh. Use the matching Git Bash launcher,
+// never a PATH lookup for bash (which can select WSL). The helper only
+// identifies the shell. Checks stay literal tool calls visible to both hooks.
+function deliveryShell(cwd) {
+  if (process.platform !== "win32") return "bash";
+  const sh = tryGit(cwd, "var", "GIT_SHELL_PATH")?.replaceAll("\\", "/");
+  const root = sh?.match(/^([a-z]:\/.*)\/usr\/bin\/sh\.exe$/i)?.[1];
+  if (!root) throw new DeliverError("Cannot identify Git Bash from git var GIT_SHELL_PATH. Verify Git for Windows before delivery.");
+  const shell = `${root}/bin/bash.exe`;
+  if (!existsSync(shell)) throw new DeliverError(`Git Bash is missing at ${shell}. Verify Git for Windows before delivery.`);
+  return shell;
+}
+
 function plan(record, { positionals, values: options }, { cwd, graphql, codexHome }) {
   const { numbers, owner, name } = checkOptions(cwd, positionals, options);
+  const shell = deliveryShell(cwd);
   const github = githubOf({ repository: `${owner}/${name}` }, graphql);
   const main = readMain(github);
   const { tickets: unordered, leftOut, specs, otherText, notes } = readTickets(github, main, numbers);
@@ -1308,6 +1323,7 @@ function plan(record, { positionals, values: options }, { cwd, graphql, codexHom
   }));
   return {
     ready: refusals.length === 0,
+    shell,
     repository: main.repo,
     main: main.sha,
     refusals,
@@ -1371,6 +1387,7 @@ function start(record, args, context) {
     updatedAt: startedAt,
     checkout: topFolder(context.cwd),
     repository: planned.repository,
+    shell: planned.shell,
     main: planned.main,
     tickets: planned.tickets.map(({ number, title, url, route, blockedBy }) => ({ number, title, url, route, blockedBy, state: "waiting" })),
     leftOut: planned.leftOut,
@@ -1467,6 +1484,7 @@ function nextAction(run) {
   const denied = refusalsOf(run);
   return {
     action: ACTIONS[stage],
+    shell: run.shell,
     ...(denied.length ? { denied } : {}),
     ticket: number,
     title,
@@ -2217,7 +2235,7 @@ function resume(record, { values }, { cwd, now, graphql, rest, codexHome }) {
   refuse(guideRefusal(readGuide(github, main)));
   const began = JSON.stringify(run);
   const from = run.session;
-  Object.assign(run, { session: values.session, checkout: topFolder(cwd) });
+  Object.assign(run, { session: values.session, checkout: topFolder(cwd), shell: deliveryShell(cwd) });
   const notes = [];
   const changes = correctRecord({ run, github, rest, now, cwd, notes }, main);
   run.log.push({ event: "resumed", at: now().toISOString(), from, changes });

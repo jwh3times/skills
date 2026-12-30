@@ -67,6 +67,11 @@ use what its definition's **Discover** line finds, and tell the user:
 node .agents/skills/deliver/deliver.mjs plan <n>... --repo <Public repository> --harness <harness> <session options>
 ```
 
+Use the plan's `shell` for the **Shell** procedure in `.agents/skills/deliver/briefs.md` after
+the standalone D7 proof. Verify the shell and required tools before starting. Use the same
+procedure on resume with the freshly resolved shell before continuing. Leave the proof and
+the helper's Node calls as standalone commands. Stop on a changed or unverified route.
+
 The script reads every other setting from `main` itself. Write none here: a run needs a clean
 checkout, and what the script misses comes back as a refusal or a question.
 
@@ -95,6 +100,8 @@ node .agents/skills/deliver/deliver.mjs start <n>... --repo <Public repository> 
   branch of a ticket that changes it. Below, `event …` stands for
   `node <helper> event … --session <id>`, with `--ticket <n>` for every event but `main-red`.
 - **`stillHeld`** names paths the user asked to lift that stay held: tell them.
+- Confirm the returned `next.shell` matches the verified plan before working. If it changed,
+  interrupt and report it to the user.
 - **A `setting:` answer** is written to no file during the run. Put it in every brief, use it
   yourself where a skill needs it, and name it in the final report.
 
@@ -113,8 +120,10 @@ read `next` again.
 the harness refuse a merge? Write longer text to a file and pass `--text-file`.
 
 **Refusals come first.** Read **Refusals** in `.agents/skills/deliver/briefs.md` and follow it
-yourself. Include that block and `next.denied` in every assignment, including replacements and
-delegated checks after resume. Match the operation and target, even across different launchers.
+yourself. Include that block and `next.denied` in every assignment. Include **Shell** with
+`next.shell` in every assignment too, including reviews, proof, delegated checks and replacement
+workers after resume. Supply the owner's D7 session and guarded folder. Verify each worker's
+match before accepting work. Match refused operations and targets across different launchers.
 Check every return against the history before reporting progress, dispatching again or landing.
 If the report is missing or ambiguous, interrupt for human review. Never assume no retry.
 
@@ -250,8 +259,8 @@ ends here. Take the first row that fits what came back:
   landing another) needs no event. Include it in the final report, along with any issue still open
   after its merge. The script checks for open blockers when each ticket starts.
 - **No outcome of a ticket:** GitHub or the network still out of reach after an hour, or a subagent
-  whose guard was not on. Do no more work. Notify the user that the run is interrupted, why, and that
-  `/deliver resume` continues it.
+  whose guard proof or shell verification failed. Do no more work. Notify the user why the run
+  is interrupted and that `/deliver resume` continues it.
 
 **After each event that leaves its ticket behind**, read `node <helper> report`. The script parks
 tickets by itself too, when a limit is reached. For each entry in `parked` whose issue has no comment
@@ -283,21 +292,20 @@ from this run yet:
 
 ## 7. Resume
 
-```bash
-helper="$(git rev-parse --path-format=absolute --git-common-dir)/deliver/deliver.mjs"
-ls "$helper"
-```
+Run `git rev-parse --path-format=absolute --git-common-dir` directly. The saved helper is
+`deliver/deliver.mjs` under that directory.
 
 With no such file, this clone has no run to resume: say so and stop. When `node <helper> status` shows
 `run.halted`, the run stays halted: give the final report of step 6, end nothing, and ask whether to
 end it (step 8). Otherwise prove the guard and check capabilities as in step 2. If the saved
-helper predates `--retried`, stop for human review. Never replace it during a run. Then:
+helper lacks shell selection or `--retried`, stop for human review. Never replace it during a run. Then:
 
 ```bash
 node <helper> resume --harness <harness> <session options>
 ```
 
-An error says why it cannot go on: give it to the user and stop. Otherwise tell the user its `changes`
+An error says why it cannot go on: give it to the user and stop. Before continuing work, verify
+the returned `run.shell` again as in step 2. Tell the user its `changes`
 and `notes`, and go on at step 4 with its `next`, including prior refusals. Keep the original list
 and answers. Anything new takes a new run.
 
