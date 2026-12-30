@@ -1057,17 +1057,44 @@ function fenceEnd(text, { index, 0: opener, 1: indent, 2: bullets, 3: mark }) {
   return close && from + close.index + close[0].length;
 }
 
+const ATX_HEADING = /^ {0,3}#{1,6}(?: +.*)?$/;
+
+// An item that opens with a heading sets the margin for the example and prose
+// below it. Blank lines keep that margin. Dedenting can return to an outer item.
+function* guideLines(text) {
+  const margins = [0];
+  for (const raw of text.split("\n")) {
+    const indent = raw.search(/\S/);
+    if (indent >= 0) {
+      while (indent < margins.at(-1)) margins.pop();
+    }
+    const line = raw.slice(margins.at(-1));
+    const nested = [];
+    let content = line;
+    for (;;) {
+      const marker = /^ {0,3}(?:[-*+]|\d+[.)]) {1,4}(?=\S)/.exec(content);
+      if (!marker) break;
+      content = content.slice(marker[0].length);
+      nested.push(raw.length - content.length);
+    }
+    if (nested.length && ATX_HEADING.test(content)) {
+      for (const column of nested) margins.push(column);
+      yield content;
+    } else yield line;
+  }
+}
+
 // Headings and thematic breaks end a paragraph even without a blank line.
 // A Setext underline turns the preceding paragraph into the heading itself.
 function guideParagraphs(text) {
   const paragraphs = [];
   let lines = [];
-  for (const line of text.split("\n")) {
+  for (const line of guideLines(text)) {
     if (lines.length && /^ {0,3}(?:=+|-+) *$/.test(line) && !LIST_ITEM.test(lines[0])) {
       lines = [];
       continue;
     }
-    const heading = /^ {0,3}#{1,6}(?: +.*)?$/.test(line);
+    const heading = ATX_HEADING.test(line);
     const thematic = /^ {0,3}([-*_])(?: *\1){2,} *$/.test(line);
     const boundary = heading || thematic || !line.trim();
     if (boundary || LIST_ITEM.test(line)) {

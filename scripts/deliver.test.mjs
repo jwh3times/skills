@@ -1023,6 +1023,33 @@ for (const [kind, boundaries] of [
   });
 }
 
+test("304: examples under list headings cannot grant delivery but subsequent prose can", () => {
+  withClone(({ plan }) => {
+    const allows = (text) => refused(plan(fakeGitHub({ issues: [issue(5)], files: { "delivery.md": HELD, "merging.md": text } }), "5"));
+    for (const end of ["\n", "\r\n"]) {
+      const example = ["## Example", "    First line.", "", "    Second line."].join(end);
+      assert.deepEqual(allows(example), ["merging-guide"]);
+      assert.deepEqual(allows(example + end + GRANT), []);
+    }
+    for (const marker of ["- ", "10. ", "  +  ", "1) - ", "   *    "]) {
+      const indent = " ".repeat(marker.length);
+      const item = `${marker}## Example\n${indent}    First line.\n${indent}    ${GRANT}`;
+      assert.deepEqual(allows(item), ["merging-guide"], marker);
+      assert.deepEqual(allows(item + "\n" + GRANT), [], marker);
+      assert.deepEqual(allows(`${marker}# Example.\n${indent}    ${GRANT}`), ["merging-guide"], marker);
+      assert.deepEqual(allows(`${marker}# Example\n\n${indent}    Code\n${indent}${GRANT}`), [], marker);
+    }
+    assert.deepEqual(allows(`10. # Example\n    Sample\n\nOutside.\n\n    ${GRANT}`), ["merging-guide"]);
+    assert.deepEqual(allows(`10. # Example\n    - ## Nested\n          Code\n    ${GRANT}`), []);
+    assert.deepEqual(allows(`10. # Example\n    - ## Nested\n      ${GRANT}`), []);
+    assert.deepEqual(allows(`10. - ###### Nested\n          Code\n    ${GRANT}`), []);
+    assert.deepEqual(allows(`10. #Example\n    ${GRANT}`), ["merging-guide"]);
+    assert.deepEqual(allows(`10. ####### Example\n    ${GRANT}`), ["merging-guide"]);
+    assert.deepEqual(allows(`    - # Example\n      ${GRANT}`), ["merging-guide"]);
+    assert.deepEqual(allows(`-     # Example\n      ${GRANT}`), ["merging-guide"]);
+  });
+});
+
 test("a run is refused until the merging guide holds the sentence that allows one", () => {
   withClone(({ plan }) => {
     const guide = (text, extra = {}, more = {}) => plan(fakeGitHub({ issues: [issue(5)], files: { "delivery.md": HELD, "merging.md": text, ...extra }, ...more }), "5");
