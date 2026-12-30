@@ -55,6 +55,7 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
     const event = (name, ticket, ...options) => {
       // Tests that are about something else leave this answer out.
       const answered = !ASKED.includes(name) || options.includes("--merge-refused") ? [] : ["--merge-refused", "no"];
+      if ((name === "denied" || (name === "park" && options.includes("denied"))) && !options.includes("--retried")) answered.push("--retried", "no");
       const pr = () => JSON.parse(readFileSync(record, "utf8")).tickets.find((entry) => entry.number === ticket)?.pr;
       const at = ["green", "prepare-fix"].includes(name) && !options.includes("--head") ? ["--head", originalHead(pr() ?? prOf(ticket))] : [];
       return run("event", name, "--session", "runner", ...(ticket === null ? [] : ["--ticket", ticket]), ...options, ...answered, ...at);
@@ -105,6 +106,63 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
 }
 
 const step = ({ next }) => [next.action, next.ticket];
+
+test("a reported policy retry before a PR blocks further work and survives another report", () => {
+  interrupted("implementing", ({ run, event, resume }) => {
+    const text = "format check, hook denial, repeated in another shell";
+    const { next } = event("denied", 4, "--text", text, "--retried", "yes");
+    assert.equal(next.why, "denied-retry");
+    assert.equal(next.evidence, text);
+    assert.deepEqual(event("denied", 4, "--text", "another refusal", "--retried", "yes").next, next);
+    assert.equal(run("report").denied[0].text, text);
+    assert.throws(() => resume(), /halted/);
+  });
+});
+
+test("a reported policy retry cannot be parked or granted and a refused merge still wins", () => {
+  withRun([issue(4)], ({ upTo, event, grant }) => {
+    upTo("green", 4);
+    const { next } = event("park", 4, "--why", "denied", "--text", "test refused by OS policy", "--retried", "yes");
+    assert.equal(next.why, "denied-retry");
+    assert.throws(() => grant(4), /halted/);
+  });
+  withRun([issue(4)], ({ event }) => {
+    assert.equal(event("denied", 4, "--text", "gh pr merge 40", "--retried", "yes").next.why, "merge-refused");
+  });
+  withRun([issue(4)], ({ run }) => {
+    const { next } = run("event", "denied", "--session", "runner", "--ticket", 4, "--merge-refused", "yes", "--text", "merge blocked");
+    assert.equal(next.why, "merge-refused");
+  });
+});
+
+test("refusal history reaches replacements and resume even without a PR", () => {
+  interrupted("implementing", ({ run, event, resume }) => {
+    assert.throws(() => event("park", 4, "--why", "decision", "--text", "scope", "--retried", "yes"), /does not take --retried/);
+    for (const args of [["denied"], ["park", "--why", "denied"]]) {
+      const [name, ...why] = args;
+      const submit = (...more) => run("event", name, "--session", "runner", "--ticket", 4, ...why, "--merge-refused", "no", "--text", "npm test", ...more);
+      assert.throws(() => submit(), /needs --retried/);
+      assert.throws(() => submit("--retried", "maybe"), /--retried.*yes, no/);
+    }
+    const text = "npm test, OS policy, skipped";
+    const expected = [{ ticket: 4, text }];
+    assert.deepEqual(event("denied", 4, "--text", text).next.denied, expected);
+    assert.deepEqual(run("next").next.denied, expected);
+    assert.deepEqual(resume().next.denied, expected);
+    const parked = run("event", "park", "--session", "second", "--ticket", 4, "--why", "denied", "--merge-refused", "no", "--retried", "no", "--text", "push, hook, essential");
+    assert.equal(parked.next.ticket, 6);
+    assert.deepEqual(parked.next.denied, [...expected, { ticket: 4, text: "push, hook, essential" }]);
+  });
+});
+
+test("a reported policy retry halts delivery even after a successful check", () => {
+  withRun([issue(4)], ({ upTo, event }) => {
+    upTo("opened", 4);
+    const { next } = event("denied", 4, "--text", "npm test refused by OS policy, retried via npm.cmd test successfully", "--retried", "yes");
+    assert.equal(next.action, "halt");
+    assert.equal(next.why, "denied-retry");
+  });
+});
 
 test("a ticket goes from waiting to landed, and the next one starts only when its merge has settled", () => {
   withRun([issue(4), issue(5, { blockedBy: [4] })], ({ run, started, stateOf, steps, upTo, event }) => {
@@ -2047,6 +2105,18 @@ function withCalls(fn) {
 
 // What is written as one command, with a stand-in for each value.
 const words = (command) => command.replace(/<[^>]*>|"[^"]*"/g, "x").trim().split(/\s+/);
+
+test("refusal history and the retry decision are required in delegated checks", () => {
+  const skill = readSkill("SKILL.md");
+  const briefs = readSkill("briefs.md");
+  const block = briefs.split("## Refusals\n")[1]?.split("## Implement")[0] ?? "";
+  assert.match(block, /next\.denied/);
+  assert.match(block, /retried yes\/no/);
+  assert.match(block.replaceAll(/\n>\s*/g, " "), /npm\.cmd after npm\.ps1/);
+  assert.match(briefs.split("## Fix")[1], /\*\*Refusals\*\*/);
+  assert.match(skill, /\x60next\.denied\x60 in every assignment/);
+  assert.match(skill, /event denied --retried yes/);
+});
 
 test("the skill gives each event only options it takes", () => {
   const written = [...readSkill("SKILL.md").matchAll(/`event ([a-z-]+ --[^`]+)`/g)].map((match) => words(match[1]));

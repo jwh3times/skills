@@ -1156,8 +1156,8 @@ per-project install and the shared scripts are recorded under Architecture.
       repository reserves or one of the run's own limits, or the merging guide leaves it to the user.
       **Park**, for a product decision, a step only the user can take, or a fix that failed twice.
       The dependents of a held or parked ticket are set aside with it, which does not count as a
-      park. **Halt**, on a red `main`, a failed release or deploy,
-      two parks in a row, each for its own reason, or a refused merge. A halt
+      park. **Halt**, on a red `main`, a failed release or deploy, two parks in a row each for
+      its own reason, a refused merge or a reported retry of a denied operation. A halt
       notifies the user where the harness can and, for a red `main` or a failed release or deploy,
       gives the revert command. It never reverts, because a revert deploys again and does not undo a
       migration.
@@ -1275,13 +1275,21 @@ per-project install and the shared scripts are recorded under Architecture.
         answer. GitHub declining a merge, over a conflict for instance, is a problem to fix and not a
         refusal. A halted run takes no more moves, only notes for the report, so nothing offers a
         merge again.
+      - **A reported retry halts even if it worked** (skills#309). Before advancing, the coordinator
+        checks each worker's refusal report, even when no PR was opened. For `event denied` and
+        `event park --why denied`, it answers `--retried yes|no`. A yes halts as `denied-retry`.
+        A refused merge still halts first, even without that answer. The helper relies on the
+        report because it cannot observe a worker's shell. It returns prior refusals in
+        `next.denied` for every later assignment, including after a resume. Changing launchers
+        or workers does not authorize the same operation.
       - **Notes for the report are taken at any time, about any ticket of the run**, since a ticket is
         commented on after it is parked, and that can be denied too.
       - **The revert command names this run's last merge**, which need not be what turned `main` red.
         "Last" goes by the time GitHub gives, since a held pull request can be merged later than
         those after it on the list. It is given on a red `main`, if the run has merged anything, and
-        on a failed release or deploy, never for two parks or a refused merge. For a failed release or deploy it names the
-        merge being watched, which after a resume need not be the last on the list (skills#268).
+        on a failed release or deploy. Other halts give no revert command. For a failed release
+        or deploy it names the merge being watched, which after a resume need not be the last
+        on the list (skills#268).
     - **The grant and holds** (built 2026-12-27, skills#267): `deliver.mjs grant` answers `land` for
       one pull request at one full sha, and changes nothing. It says granted or held; anything the
       grant does not cover, and any failure, is an error, so nothing can pass for a yes. `land` asks

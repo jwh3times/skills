@@ -97,7 +97,8 @@
 //   main-red   at any time, with `--text <evidence>`. It names no ticket
 // And these are for the report, at any time and about any ticket of the run, a halted one included:
 // `companion --commit <sha>`, `comment --url <url> --how fixed|answered` (answered with a --text) and
-// `denied --text <command>`.
+// `denied --text <sanitized operation, source and disposition>`.
+// denied and park --why denied take --retried yes|no. A retry halts even if it succeeded.
 // `problem`, `park`, `held` and `denied` also need `--merge-refused yes|no`: did the harness refuse a
 // merge? A yes halts the run as `merge-refused` does. Answer no when GitHub would not merge, over a
 // conflict for instance: that is a `problem`. A denied command that merges counts as a yes.
@@ -1449,6 +1450,13 @@ const currentTicket = (run) =>
 const logged = (run, event) => run.log.filter((entry) => entry.event === event);
 const fixesOf = (run, ticket) => logged(run, "fixed").filter((entry) => entry.ticket === ticket.number);
 
+// Keep refusals across worker changes, including those recorded by an earlier session.
+function refusalsOf(run) {
+  return run.log
+    .filter((entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied" || entry["merge-refused"] === "yes")
+    .map(({ ticket, text, problems }) => ({ ticket, text: toldBy({ text, problem: problems }) }));
+}
+
 function nextAction(run) {
   if (run.halted) return { action: "halt", ...run.halted };
   const ticket = currentTicket(run);
@@ -1456,8 +1464,10 @@ function nextAction(run) {
   const { number, title, url, route, pr, branch } = ticket;
   const stage = stageOf(ticket);
   const fixes = fixesOf(run, ticket);
+  const denied = refusalsOf(run);
   return {
     action: ACTIONS[stage],
+    ...(denied.length ? { denied } : {}),
     ticket: number,
     title,
     url,
@@ -1878,6 +1888,7 @@ const EVENTS = {
 // An event's options as given, checked against what it takes.
 function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   const { needs = [], takes = [], choices = {}, ofRun = false } = EVENTS[name];
+  const denial = name === "denied" || (name === "park" && given.why === "denied");
   const options = { ...given };
   if (given["text-file"] !== undefined) {
     if (given.text !== undefined) throw new DeliverError("give --text or --text-file, not both");
@@ -1887,12 +1898,19 @@ function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   }
   if (options.text !== undefined) options.text = options.text.replaceAll("\r\n", "\n").trim();
   if (options.problem) options.problem = options.problem.map((problem) => problem.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
-  const extra = [...Object.keys(options).filter((option) => ![...needs, ...takes].includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
+  const allowed = [...needs, ...takes];
+  if (denial) allowed.push("retried");
+  const extra = [...Object.keys(options).filter((option) => !allowed.includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
   if (extra.length > 0) throw new DeliverError(`${name} does not take ${extra.map((option) => `--${option}`).join(", ")}`);
   const lacking = [...(ofRun || ticket !== undefined ? [] : ["ticket"]), ...needs.filter((option) => !options[option]?.length)];
   if (lacking.length > 0) throw new DeliverError(`${name} needs ${lacking.map((option) => (option === "text" ? "--text or --text-file" : `--${option}`)).join(", ")}`);
   for (const [option, values] of Object.entries(choices)) {
     if (!values.includes(options[option])) throw new DeliverError(`--${option} takes one of: ${values.join(", ")}`);
+  }
+  // A refused merge must halt even if the worker did not say whether it retried.
+  if (denial && !tellsOfRefusedMerge(name, options)) {
+    if (!options.retried) throw new DeliverError(`${name} needs --retried yes|no`);
+    if (!YES_NO.includes(options.retried)) throw new DeliverError("--retried takes one of: yes, no");
   }
   return options;
 }
@@ -1916,7 +1934,9 @@ function event(record, { positionals: [name, ...more], values }, { cwd, now, gra
   const entry = { event: name, ...(ticket ? { ticket: ticket.number } : {}), ...fields, ...(problem ? { problems: problem } : {}) };
   const context = { run, ticket, options, github, rest, now, entry, cwd, began };
   if (!run.halted && tellsOfRefusedMerge(name, options)) refuseMerge(context);
-  else {
+  else if (!run.halted && options.retried === "yes") {
+    halt(context, "denied-retry", "a refused operation was attempted again", options.text, ticket.number);
+  } else {
     const result = apply(context);
     // Waiting is no event: nothing happened yet.
     if (result?.next) return result;
@@ -2221,7 +2241,7 @@ function factsOf(run) {
   const list = (state, more, among = () => true) =>
     run.tickets.filter((ticket) => ticket.state === state && among(ticket)).map((ticket) => ({ number: ticket.number, title: ticket.title, url: ticket.url, pr: ticket.pr, ...more(ticket) }));
   const notes = (name) => logged(run, name).map(({ event: _event, ...note }) => note);
-  const isDenial = (entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied" || entry["merge-refused"] === "yes";
+  const denied = refusalsOf(run);
   const bumps = (made) => notes("bump").flatMap(({ made: was, ...bump }) => (was === made ? [bump] : []));
   const isAside = (ticket) => ticket.why === "set-aside";
   // Seldom any: these tickets mostly ended without being worked on, or with nothing left to fix.
@@ -2245,7 +2265,7 @@ function factsOf(run) {
     fixes: notes("fixed"),
     comments: notes("comment"),
     resumed: notes("resumed"),
-    denied: run.log.filter(isDenial).map(({ ticket, text, problems }) => ({ ticket, text: toldBy({ text, problem: problems }) })),
+    denied,
     otherText: run.tickets.flatMap((ticket) => ticket.otherText ?? []),
   };
 }
@@ -2266,7 +2286,7 @@ const OPTIONS = {
   resume: SESSION,
   event: {
     session: TEXT, ticket: TEXT, pr: TEXT, head: TEXT, problem: { type: "string", multiple: true }, why: TEXT, "merge-refused": TEXT, level: TEXT,
-    version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT,
+    version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT, retried: TEXT,
   },
   grant: { session: TEXT, pr: TEXT, head: TEXT },
   end: { session: TEXT, force: { type: "boolean" } },
