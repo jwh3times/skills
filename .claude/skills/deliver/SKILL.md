@@ -53,11 +53,14 @@ node .agents/skills/deliver/deliver.mjs prove-guard
 which `<session options>` stands for below. If it runs, no guard is on in this session: say so and
 stop. In Codex, the user may still have to trust the repository's hooks.
 
-Before planning and on resume, check the harness and worker permissions for Git index and ref
-writes, authenticated remotes and required checks. Use the available permission information and
-attended fixture evidence. Do not probe by writing or expand permissions. If access is missing,
-uncertain or mandatory sandbox recovery would require retrying a refusal, stop before starting
-or resuming. Keep the approved execution route for the first attempt.
+Before planning and on resume, check coordinator and worker permissions for Git index and ref
+writes, authenticated remotes, required checks and Git diagnostics. Even `git status` and other
+cleanliness checks can read the user's global ignore file. Choose the execution route separately
+from the shell. Use the host from the first attempt only where required and already authorized.
+Use existing permission information and attended fixture evidence. Never probe protected files,
+test by writing or expand permissions. If required access is missing or uncertain, or mandatory
+sandbox recovery would require retrying a refusal, stop before starting or resuming. Skip optional
+diagnostics without a verified route. Give each worker the approved route for its first attempt.
 
 Then plan. The harness is `claude` or `codex`. Read `Public repository` from
 `docs/agents/issue-tracker.md` as `.agents/skills/deliver/settings/README.md` says; where it is missing,
@@ -143,7 +146,9 @@ If the report is missing or ambiguous, interrupt for human review. Never assume 
 Make the checkout ready: on `main`, at `origin/main`, with a clean tree, and the companion, where one
 is checked out, clean and in step: fast-forward one that is only behind. Commit what an earlier ticket
 left behind to that ticket's branch; discard nothing. Then `event started`. When that answers
-`implement` for this ticket, claim it: `gh issue edit <n> --add-assignee @me`.
+`implement` for this ticket, claim it with `gh issue edit <n> --add-assignee '@me'`.
+For both claim and removal, keep the quotes so PowerShell passes the literal login. Verify each
+write separately with `gh issue view <n> --json assignees`.
 
 ### `implement`
 
@@ -269,7 +274,7 @@ from this run yet:
 - Comment on the issue, beginning `Delivery run:`, that it was parked, why, what it needs, and its
   branch or pull request. The comment is public: where the reason touches private material or a
   security weakness, say only that the maintainer has it in the run's report.
-- With no pull request, unassign it: `gh issue edit <n> --remove-assignee @me`. Do the same for a ticket
+- With no pull request, unassign it with `gh issue edit <n> --remove-assignee '@me'`. Do the same for a ticket
   that was set aside or left out after it was claimed.
 
 ## 6. Finish or halt
