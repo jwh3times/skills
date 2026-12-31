@@ -99,7 +99,10 @@ node .agents/skills/deliver/deliver.mjs start <n>... --repo <Public repository> 
 
 - Pass the `order` from the plan you showed, joined with commas (for example `4,7,5`), as
   `--preview`. If it no longer matches, return to step 2 and show the fresh plan before starting.
-- **Use the `helper` it returns for every later command.** The script in the checkout may be on the
+- If the run directory already exists without an active record, stop and report its path for
+  inspection. Leave its contents alone.
+- **Use the `helper` it returns for later commands**, except for the record check and recovery in
+  steps 7 and 8. The script in the checkout may be on the
   branch of a ticket that changes it. Below, `event …` stands for
   `node <helper> event … --session <id>`, with `--ticket <n>` for every event but `main-red`.
 - **`stillHeld`** names paths the user asked to lift that stay held: tell them.
@@ -297,11 +300,17 @@ from this run yet:
 
 ## 7. Resume
 
-Run `git rev-parse --path-format=absolute --git-common-dir` directly. The saved helper is
-`deliver/deliver.mjs` under that directory.
+**Check the record first**, also before using a saved helper in step 8. A failed start or forced
+cleanup can leave an unrelated file at the helper's path. Use a trusted installation of
+`node .agents/skills/deliver/deliver.mjs report` to check for a complete run. If the ticket
+changed that installation, use a trusted copy from the default branch. If there is no run, stop.
+If the record is damaged or the saved helper is missing, report the problem and stop. Only when the user
+confirms no run is going and asks to clear it, use that same trusted installation with
+`end --force`. Leave any remaining files for inspection.
 
-With no such file, this clone has no run to resume: say so and stop. When `node <helper> status` shows
-`run.halted`, the run stays halted: give the final report of step 6, end nothing, and ask whether to
+Run `git rev-parse --path-format=absolute --git-common-dir` directly. The saved helper is
+`deliver/deliver.mjs` under that directory. When `node <helper> status` shows `run.halted`,
+the run stays halted: give the final report of step 6, end nothing, and ask whether to
 end it (step 8). Otherwise prove the guard and check capabilities as in step 2. If the saved
 helper lacks shell selection or `--retried`, stop for human review. Never replace it during a run. Then:
 
@@ -318,6 +327,7 @@ and answers. Anything new takes a new run.
 
 Only on the user's word.
 
+- Check the record as in step 7 before either route.
 - **From the run's own session:** stop the subagent at work, leave its branch and pull request as they
   are, and go through step 6.
 - **From any other**, with the `helper` of step 7: first say that another session may still be working

@@ -43,10 +43,10 @@ function withRun(issues, fn, { answers = null, only = issues.map((entry) => entr
     // A green report needs a real commit on this clone's branch. The fake GitHub
     // advertises that same commit until the test changes the pull request.
     const heads = new Map();
-    const localHead = (number, branch) => {
+    const localHead = (number, branch, parents = []) => {
       const local = (...args) => execFileSync("git", args, { cwd: clone, input: "", encoding: "utf8" }).trim();
       const tree = local("mktree");
-      const oid = local("-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", tree, "-m", `${branch} ${heads.size}`);
+      const oid = local("-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", tree, ...parents.flatMap((parent) => ["-p", parent]), "-m", `${branch} ${heads.size}`);
       local("update-ref", `refs/heads/${branch}`, oid);
       heads.set(number, oid);
       return oid;
@@ -457,21 +457,51 @@ test("the grant covers only the head last reported green, which GitHub has to co
     world.pulls[0].headRefOid = sha(2);
     assert.throws(() => grant(4, null, sha(2)), new RegExp(`last reported green at ${initial}`));
     assert.throws(() => grant(4), /its head is 0+2/);
-    // A catch-up made it, so the run reports it green in turn.
-    world.parents[sha(2)] = [initial, sha(90)];
-    world.onMain[sha(90)] = "identical";
-    assert.deepEqual(step(event("green", 4, "--head", sha(2).toUpperCase())), ["land", 4]);
-    assert.deepEqual([grant(4, null, sha(2)).granted, grant(4, null, sha(2)).head], [true, sha(2)]);
+    // A catch-up the run created locally is eligible after fresh checks.
+    const branch = world.pulls[0].headRefName;
+    const main = kit.localHead(90, "main");
+    const caught = kit.localHead(40, branch, [initial, main]);
+    world.pulls[0].headRefOid = caught;
+    assert.deepEqual(step(event("green", 4, "--head", caught.toUpperCase())), ["land", 4]);
+    assert.deepEqual([grant(4, null, caught).granted, grant(4, null, caught).head], [true, caught]);
     // After a fix, the old one no longer counts either.
     event("problem", 4, "--problem", "types");
-    event("prepare-fix", 4, "--head", sha(2));
+    event("prepare-fix", 4, "--head", caught);
     event("fixed", 4, "--text", "x");
     const fixed = kit.localHead(40, world.pulls[0].headRefName);
     world.pulls[0].headRefOid = fixed;
     event("green", 4, "--head", fixed);
-    assert.throws(() => grant(4, null, sha(2)), new RegExp(`last reported green at ${fixed}`));
+    assert.throws(() => grant(4, null, caught), new RegExp(`last reported green at ${fixed}`));
     world.pulls[0].author = { login: "stranger" };
     assert.throws(green("--head", fixed), /#40 was opened by stranger/);
+  });
+});
+
+test("308: fetching an outside merge cannot make it green", () => {
+  interrupted("open", ({ world, event, git, ticketOf }) => {
+    const pr = world.pulls[0];
+    const main = git("rev-parse", "refs/remotes/origin/main");
+    const old = pr.headRefOid;
+    const outside = git("commit-tree", old + "^{tree}", "-p", old, "-p", main, "-m", "teammate");
+    world.parents[outside] = [old, main];
+    world.onMain[main] = "identical";
+    git("update-ref", "refs/remotes/origin/" + pr.headRefName, outside);
+    pr.headRefOid = outside;
+    event("green", 4, "--head", outside);
+    assert.equal(ticketOf(4).state, "parked");
+    assert.equal(git("rev-parse", pr.headRefName), old);
+  });
+});
+
+test("308: a teammate merging main parks before the fix worker runs", () => {
+  interrupted("open", ({ world, event, ticketOf }) => {
+    const pr = world.pulls[0];
+    event("problem", 4, "--problem", "lint");
+    world.parents[sha(71)] = [pr.headRefOid, sha(73)];
+    world.onMain[sha(73)] = "identical";
+    pr.headRefOid = sha(71);
+    event("prepare-fix", 4, "--head", sha(71));
+    assert.equal(ticketOf(4).state, "parked");
   });
 });
 
@@ -493,18 +523,18 @@ test("301: a fix checks the fetched commit before advancing the branch", () => {
 });
 
 test("301: a fix accepts a verified merge of main and pins it for the worker", () => {
-  withRun([issue(4)], ({ world, upTo, event }) => {
+  withRun([issue(4)], ({ world, upTo, event, localHead }) => {
     upTo("opened", 4);
     const pr = world.pulls[0];
     const a = pr.headRefOid;
     event("problem", 4, "--problem", "lint");
     assert.throws(() => event("fixed", 4, "--text", "unchecked"), /prepare-fix/);
-    pr.headRefOid = sha(9);
-    world.parents[sha(9)] = [a, sha(8)];
-    world.onMain[sha(8)] = "identical";
+    const main = localHead(90, "main");
+    const caught = localHead(40, pr.headRefName, [a, main]);
+    pr.headRefOid = caught;
     assert.throws(() => event("prepare-fix", 4, "--head", a), /its head is/);
-    const { next } = event("prepare-fix", 4, "--head", sha(9));
-    assert.equal(next.fixHead, sha(9));
+    const { next } = event("prepare-fix", 4, "--head", caught);
+    assert.equal(next.fixHead, caught);
     event("fixed", 4, "--text", "fixed");
     event("problem", 4, "--problem", "types");
     assert.throws(() => event("fixed", 4, "--text", "unchecked"), /prepare-fix/);
@@ -1375,16 +1405,14 @@ test("a pull request at a commit the run made has its checks looked at again, wh
     assert.deepEqual(step(resumed), ["check", 4]);
     assert.match(resumed.notes.join(), /feat\/4-widget here holds commits that pull request #40 does not/);
   });
-  // The same when GitHub merged main into the branch since, a commit that is not here.
-  interrupted("open", ({ world, push, resume, git }) => {
+  // A remote merge must not turn an unreported push into a verified catch-up.
+  interrupted("open", ({ world, push, resume, ticketOf }) => {
     Object.assign(world.parents, { [sha(72)]: [push(), sha(73)] });
     world.onMain[sha(73)] = "behind";
     world.pulls[0].headRefOid = sha(72);
-    assert.doesNotMatch(resume().notes.join(), /holds commits/);
-    git("commit", "-q", "--allow-empty", "-m", "not pushed yet");
-    assert.match(resume().notes.join(), /holds commits that pull request #40 does not/);
+    resume();
+    assert.equal(ticketOf(4).state, "parked");
   });
-  // Put back to a commit from before the one that was green, which is on the branch here as well.
   interrupted("open", ({ world, push, event, resume, ticketOf }) => {
     const older = push();
     const green = push();
@@ -1427,7 +1455,7 @@ test("a pull request at a commit the run made has its checks looked at again, wh
   });
 });
 
-test("a catch-up GitHub made on the run's branch is not someone else's push", () => {
+test("308: remote merges without local evidence park on resume", () => {
   const [caught, again, onMain] = [sha(71), sha(72), sha(73)];
   const at = (parents, wanted, message, compared = { [onMain]: "behind" }) => {
     interrupted("landing", ({ world, resume, ticketOf }) => {
@@ -1438,9 +1466,9 @@ test("a catch-up GitHub made on the run's branch is not someone else's push", ()
       assert.equal(ticketOf(4).state, wanted, message);
     });
   };
-  at({ [again]: [headOf(40), onMain] }, "open", "one merge of main");
-  at({ [again]: [caught, onMain], [caught]: [headOf(40), onMain] }, "open", "two of them");
-  at({ [again]: [headOf(40), onMain] }, "open", "main's newest commit", { [onMain]: "identical" });
+  at({ [again]: [headOf(40), onMain] }, "parked", "one merge of main");
+  at({ [again]: [caught, onMain], [caught]: [headOf(40), onMain] }, "parked", "two of them");
+  at({ [again]: [headOf(40), onMain] }, "parked", "main's newest commit", { [onMain]: "identical" });
   at({ [again]: [headOf(40), sha(74)] }, "parked", "a merge of something else");
   at({ [again]: [headOf(40), onMain] }, "parked", "a merge of work built on main", { [onMain]: "ahead" });
   at({ [again]: [sha(74), onMain] }, "parked", "main merged into something else");
@@ -2037,11 +2065,7 @@ test("a resume that fails part of the way changes nothing", () => {
     const before = readFileSync(record, "utf8");
     Object.assign(world.pulls[0], { state: "MERGED" });
     assert.throws(() => resume(), /merge commit/);
-    // The commit of its head cannot be read.
-    Object.assign(world.pulls[0], { state: "OPEN", headRefOid: sha(77) });
-    world.parents[sha(77)] = null;
-    assert.throws(() => resume(), /Not Found/);
-    delete world.parents[sha(77)];
+    world.pulls[0].state = "OPEN";
     writeFileSync(path.join(clone, ".git", "index"), "no index");
     assert.throws(() => resume(), /git/i, "the checkout cannot be read");
     assert.equal(readFileSync(record, "utf8"), before);

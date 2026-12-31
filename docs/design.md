@@ -1186,7 +1186,10 @@ per-project install and the shared scripts are recorded under Architecture.
       it stopped on 2026-12-06. The denials stay as they are.
     - **The run record** (built 2026-12-25, skills#263) is `deliver/run.json` in the Git directory a
       clone's worktrees share, so a clone has one run at most and the record is never committed.
-      `skills/deliver/deliver.mjs` starts and ends it, creating the file only if none exists. It holds
+      `skills/deliver/deliver.mjs` reserves the directory exclusively at start (#308). It creates
+      the record, helper and temporary record without overwriting existing files. Cleanup removes
+      the run's files and removes the directory only when empty. If other files remain, a maintainer
+      must inspect them before another start. The record holds
       the owning session's id, the checkout the run works in, when it started and when it was last
       written (skills#268), the repository, the `main` commit planned from, the
       tickets in order and where each stands, the ones left out, the specs they came from, every event
@@ -1365,12 +1368,13 @@ per-project install and the shared scripts are recorded under Architecture.
         left work there. A red `main` halts the run before work continues.
       - **Whose commit is on the branch is asked of the clone, not of GitHub's author names**: the
         maintainer's account is the run's too, and any name can be written into a commit. A head
-        counts as the run's when its branch here holds it, when it was the last one reported, or when
-        it only merges `main` into such a commit, the shape `land` takes for a catch-up. Anything
+        counts as the run's when its branch here holds it or it was the last one reported.
+        During delivery, `land` makes a catch-up locally and verifies the exact SHA it pushed.
+        A remote merge alone cannot prove who resolved it (#308). Anything
         else parks, the maintainer's own push from another machine included, and so does a head put
         back to before the last one reported.
-      - **Some pushes by the maintainer cannot be told apart**: one from this clone, one pulled into
-        the branch here, and a merge of `main` made on GitHub. They count as the run's, so the resume
+      - **Some pushes by the maintainer cannot be told apart**: one from this clone or one pulled into
+        the branch here. They count as the run's, so the resume
         says when the head is not the one last reported, and its checks have to pass again. Commits
         here that the pull request lacks are mentioned too: a fix may never have been pushed.
       - **A pull request that was ready to land has its checks waited for again.** They, or its
