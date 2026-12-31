@@ -106,10 +106,11 @@ export function releaseScope(root, argv) {
   const [, name] = args.splice(index, 2);
   if (!name || !/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Error("Invalid --product slug.");
   if (products && !products.includes(name)) throw new Error(`Unknown product: ${name}`);
-  const directory = readSetting(root, "releases", "Product directory") ?? "products";
+  const configured = readSetting(root, "releases", "Product directory");
+  const directory = configured ?? "products";
   if (!/^[a-zA-Z0-9][\w-]*$/.test(directory)) throw new Error("Invalid product directory.");
   const prefix = `${directory}/${name}/`;
-  return { args, dir: path.join(root, prefix), prefix, namespace: `${name}/` };
+  return { args, dir: path.join(root, prefix), prefix, namespace: `${name}/`, workspace: configured !== null };
 }
 
 export function localTag(tag, namespace) {

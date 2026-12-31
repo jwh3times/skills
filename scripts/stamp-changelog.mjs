@@ -56,7 +56,6 @@ import {
   computeNextVersion,
   localTag,
   parseDeclaredVersion,
-  readSetting,
   refreshTags,
   releaseScope,
   repositoryRoot,
@@ -306,10 +305,10 @@ function runtimeSnapshot(root, ref, file) {
   return Object.fromEntries(fields.filter((key) => data[key]).map((key) => [key, data[key]]));
 }
 
-function dependencyMerge(root, sha, dependencies, prefix) {
+function dependencyMerge(root, sha, dependencies, { prefix, workspace }) {
   if (!dependencies.has(sha)) return false;
   const parent = `${sha}^1`;
-  if (!readSetting(root, "releases", "Product directory")) {
+  if (!workspace) {
     return git(root, ["diff", "--name-only", parent, sha, "--", prefix]) !== "";
   }
   const files = ["package.json", "package-lock.json", prefix + "package.json", prefix + "package-lock.json"];
@@ -330,7 +329,7 @@ export function plan(root, scope = releaseScope(root, []), { baseline, dependenc
   const releases = [];
   for (const { sha, message } of untaggedMerges(root, tagged)) {
     const files = fragmentsAdded(root, sha, prefix);
-    if (prefix && !files.length && !dependencyMerge(root, sha, dependencies, prefix)) continue;
+    if (prefix && !files.length && !dependencyMerge(root, sha, dependencies, scope)) continue;
     const parsed = files.flatMap((file) => {
       const text = git(root, ["show", `${sha}:${file}`]);
       const { categories, errors } = parseFragment(text);

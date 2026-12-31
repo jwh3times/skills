@@ -41,8 +41,9 @@ For version baselines and audits, replace `v*` in tag queries with `<slug>/v*` a
 heading belong to this tag history.
 
 - For each affected product, write a distinct fragment and run the changelog check with
-  `--product <slug> --require-fragment` even for shared changes. Relative `--source` checks
-  can also run before product selection. Only use the fragment exemption for a
+  `--product <slug> --require-fragment` even for shared changes. To check relative paths
+  before deciding which products to release, run `--product <slug> --source <path>` for
+  each candidate. Only use the fragment exemption for a
   verified Dependabot PR affecting that product. Pass the same selector to next-version.
 - For stamping, supply `--product <slug> --baseline <full-commit-sha>`. The baseline is the
   last excluded first-parent commit before the first release. After that the product's own
