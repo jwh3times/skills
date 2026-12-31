@@ -14,6 +14,18 @@ const windows = process.platform === "win32";
 const skill = (file) => readFileSync(path.join(import.meta.dirname, "../skills/deliver", file), "utf8").replaceAll("\r\n", "\n");
 const briefs = skill("briefs.md");
 
+test("coordinator and workers distinguish route evidence from future approval", () => {
+  for (const text of [skill("SKILL.md").split("Then plan")[0], briefs.split("## Refusals")[0]]) {
+    const instructions = text.replace(/[>\s]+/g, " ");
+    assert.match(instructions, /current policy/i);
+    assert.match(instructions, /prior successful run/i);
+    assert.match(instructions, /operation, scope, environment and policy/);
+    assert.match(instructions, /verify inheritance/i);
+    assert.match(instructions, /does not guarantee automatic approval/);
+    assert.match(instructions, /never retry/i);
+  }
+});
+
 test("coordinator and worker cover Git status access and successful commands with denials", () => {
   const preflight = skill("SKILL.md").split("## 2. Preflight")[1].split("Then plan")[0];
   const shell = briefs.split("## Shell")[1].split("## Refusals")[0];
@@ -101,10 +113,10 @@ test("delivery refuses missing Git Bash at preflight and rechecks before resume"
 
 test("delivery rejects ambiguous Windows shell discovery before planning", { skip: !windows }, (t) => {
   fixture(({ run, ticket }) => {
-    const execute = execFileSync;
+    const execute = spawnSync;
     let reported;
-    const mock = t.mock.method(childProcess, "execFileSync", (cmd, args, options) =>
-      args.includes("GIT_SHELL_PATH") ? reported : execute(cmd, args, options));
+    const mock = t.mock.method(childProcess, "spawnSync", (cmd, args, options) =>
+      args.includes("GIT_SHELL_PATH") ? { status: 0, stdout: reported, stderr: "" } : execute(cmd, args, options));
     syncBuiltinESMExports();
     try {
       for (reported of ["sh.exe", "prefix C:/Git/usr/bin/sh.exe", "C:/Git/usr/bin/sh.exe.extra"]) {

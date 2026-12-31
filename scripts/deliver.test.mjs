@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import childProcess, { execFileSync, spawnSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -51,6 +51,86 @@ function withClone(fn) {
 const ready = (clone, session) => ["--repo", REPO, "--harness", "claude", "--session", session, "--permission-mode", "auto", "--guarded", clone];
 
 const guardIn = (root) => ({ ...defaultContext(), root: root.replaceAll("\\", "/") });
+
+for (const role of ["repository", "companion"]) {
+  test(`Git permission refusals in the ${role} block plan, start and resume`, (t) => {
+    withClone(({ clone, record, plan, start }) => {
+      const files = { "delivery.md": HELD };
+      const companion = path.join(clone, "hidden");
+      if (role === "companion") {
+        files["workspace.md"] = "## Private companion\n\nhidden/\n";
+        mkdirSync(path.join(companion, ".git"), { recursive: true });
+      }
+      const github = fakeGitHub({ issues: [issue(5)], files });
+      const resume = () => runCommand(["resume", ...ready(clone, "second").slice(2)], { cwd: clone, now, graphql: github, rest: github.rest });
+      const spawn = childProcess.spawnSync;
+      let attempts = 0;
+      let response;
+      const mock = t.mock.method(childProcess, "spawnSync", (file, args, options) => {
+        if (file !== "git") return spawn(file, args, options);
+        const other = path.resolve(options.cwd) === companion;
+        if (args[0] === "status") {
+          if (other === (role === "companion")) {
+            attempts++;
+            return options.stdio[2] === "pipe" ? response : { ...response, stderr: null };
+          }
+          return { status: 0, stdout: "", stderr: "" };
+        }
+        if (other) return { status: 0, stdout: args[0] === "symbolic-ref" ? "main" : "abc", stderr: "" };
+        return spawn(file, args, options);
+      });
+      // Keep the fixture isolated even if the helper goes back to stdout-only reads.
+      const stdoutOnly = t.mock.method(childProcess, "execFileSync", (...args) => {
+        const result = mock(...args);
+        if (result.status !== 0) throw new Error("git failed");
+        return result.stdout;
+      });
+      syncBuiltinESMExports();
+      try {
+        const clean = { status: 0, stdout: "", stderr: "notice: maintenance scheduled\n" };
+        const warning = { ...clean, stderr: "warning: unable to access 'hidden/token': Permission denied\n" };
+        const denied = { ...clean, status: 128, stderr: "fatal: Access is denied: hidden/token\n" };
+        const evidence = (message) => {
+          assert.match(message, new RegExp(role + ".*git status.*permission", "i"));
+          assert.doesNotMatch(message, /hidden|token|uncommitted|dirty|unfinished/);
+          return true;
+        };
+        response = clean;
+        assert.equal(plan(github, "5").ready, true);
+        for (response of [warning, denied]) {
+          attempts = 0;
+          const result = plan(github, "5");
+          assert.equal(result.ready, false);
+          evidence(JSON.stringify(result.refusals));
+          assert.equal(attempts, 1);
+          attempts = 0;
+          assert.throws(() => start("first", github), (error) => evidence(error.message));
+          assert.equal(attempts, 1);
+          assert.equal(existsSync(record), false);
+        }
+        response = { ...clean, status: 128, stderr: "fatal: bad index" };
+        assert.throws(() => plan(github, "5"), /git status failed/);
+        response = { ...clean, error: { code: "EACCES" } };
+        evidence(JSON.stringify(plan(github, "5").refusals));
+        response = clean;
+        start("first", github);
+        const before = readFileSync(record, "utf8");
+        for (response of [warning, denied]) {
+          attempts = 0;
+          assert.throws(resume, (error) => evidence(error.message));
+          assert.equal(attempts, 1);
+          assert.equal(readFileSync(record, "utf8"), before);
+        }
+        response = { ...clean, stdout: "?? unfinished.txt\n" };
+        assert.match(resume().notes.join(" "), /unfinished work/);
+      } finally {
+        stdoutOnly.mock.restore();
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  });
+}
 
 test("a run is active from its start to its end", () => {
   withClone(({ run, start, record }) => {
