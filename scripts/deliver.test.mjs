@@ -144,7 +144,7 @@ test("a start that fails with no run active gives the real error, and starts not
       full.mock.restore();
       syncBuiltinESMExports();
     }
-    // It leaves the record's folder behind, empty, which is no run to the guard either.
+    // A failed reservation must leave the next start free to claim the directory.
     assert.equal(run("status").active, false);
     assert.equal(deliveryRun(guardIn(clone), "runner").active, false);
     assert.equal(start("runner").started, true);
@@ -186,6 +186,99 @@ test("a start that is refused leaves the helper of the run that is active alone,
     intact();
     for (const session of ["winner", "loser"]) assert.throws(() => start(session), /already active/);
     intact();
+  });
+});
+
+test("308: start reserves the directory even when only unrelated files exist", () => {
+  withClone(({ start, record, run }) => {
+    const dir = path.dirname(record);
+    mkdirSync(dir);
+    const notes = path.join(dir, "notes");
+    writeFileSync(notes, "mine");
+    assert.throws(() => start("runner"), /EEXIST/);
+    assert.equal(run("status").active, false);
+    assert.equal(readFileSync(notes, "utf8"), "mine");
+  });
+});
+
+test("308: start preserves an existing helper", () => {
+  withClone(({ start, record }) => {
+    const dir = path.dirname(record);
+    mkdirSync(dir);
+    const existing = path.join(dir, "deliver.mjs");
+    writeFileSync(existing, "mine");
+    const notes = path.join(dir, "notes");
+    writeFileSync(notes, "notes");
+    assert.throws(() => start("runner"), /exist/i);
+    assert.equal(readFileSync(existing, "utf8"), "mine");
+    assert.equal(readFileSync(notes, "utf8"), "notes");
+  });
+});
+
+test("308: failed copy leaves files added during start intact", (t) => {
+  withClone(({ start, record, run }) => {
+    const dir = path.dirname(record);
+    const kept = path.join(dir, "deliver.mjs");
+    const notes = path.join(dir, "notes");
+    const copy = fs.copyFileSync;
+    const race = t.mock.method(fs, "copyFileSync", (...args) => {
+      writeFileSync(kept, "mine");
+      writeFileSync(notes, "notes");
+      copy(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => start("runner"), /EEXIST/);
+    } finally {
+      race.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(run("status").active, false);
+    assert.equal(readFileSync(kept, "utf8"), "mine");
+    assert.equal(readFileSync(notes, "utf8"), "notes");
+  });
+});
+
+test("308: saving a run refuses an occupied temporary path", () => {
+  withClone(({ start, record, run }) => {
+    start("runner");
+    writeFileSync(record + ".new", "mine");
+    assert.throws(() => run("event", "main-red", "--session", "runner", "--text", "red"), /EEXIST/);
+    assert.equal(readFileSync(record + ".new", "utf8"), "mine");
+  });
+});
+
+test("308: force ending a damaged record leaves an unverified helper alone", () => {
+  withClone(({ run, record }) => {
+    mkdirSync(path.dirname(record));
+    const kept = path.join(path.dirname(record), "deliver.mjs");
+    writeFileSync(kept, "mine");
+    writeFileSync(record, "{");
+    run("end", "--force");
+    assert.equal(readFileSync(kept, "utf8"), "mine");
+    assert.equal(run("status").active, false);
+  });
+});
+
+test("308: end can finish cleanup after the helper was already removed", () => {
+  withClone(({ start, run, record }) => {
+    const { helper: kept } = start("runner");
+    rmSync(kept);
+    const notes = path.join(path.dirname(record), "notes");
+    writeFileSync(notes, "mine");
+    assert.equal(run("end", "--session", "runner").ended, true);
+    assert.equal(existsSync(record), false);
+    assert.equal(readFileSync(notes, "utf8"), "mine");
+  });
+});
+
+test("308: end preserves unrelated files", () => {
+  withClone(({ start, run, record }) => {
+    start("runner");
+    const unrelated = path.join(path.dirname(record), "notes");
+    writeFileSync(unrelated, "mine");
+    run("end", "--session", "runner");
+    assert.equal(readFileSync(unrelated, "utf8"), "mine");
   });
 });
 
