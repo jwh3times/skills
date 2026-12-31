@@ -1251,8 +1251,12 @@ per-project install and the shared scripts are recorded under Architecture.
         Elsewhere it selects `bash`. The plan names the shell, each assignment carries it in
         `next.shell`, and a resume finds it afresh. Each worker checks its standalone guard proof
         against the owner's session and checkout, then verifies the shell and tools before work.
-        Native Bash runs the checks directly. From PowerShell the worker calls Git Bash with
-        one literal check at a time so hooks can inspect it and the caller gets its exit status.
+        Native Bash runs the checks directly. From Windows PowerShell the worker leaves the
+        tool's shell override unset and calls Git Bash by its absolute path, one literal check
+        at a time so hooks can inspect it and the caller gets its exit status.
+      - **Give workers the startup instructions inline** (skills#322). Every assignment,
+        including a delegation or replacement, carries the full Shell, Refusals and task
+        briefs so the worker can start without a separate read of `briefs.md`.
       - **Check access separately from the shell** (skills#314). Before planning and on resume,
         the coordinator checks how it and its workers can run Git diagnostics. Even `git status`
         can read the user's global ignore file. Use the host on the first attempt only where
@@ -1424,6 +1428,10 @@ per-project install and the shared scripts are recorded under Architecture.
         comments otherwise count as the ticket.
       - **Without the guard, or with GitHub out of reach, the run is left interrupted**, not halted, so
         `/deliver resume` can go on once that is put right.
+      - **A refusal during worker startup after a matching D7 proof** leaves the ticket in place
+        (skills#322). The merge and retry halts take precedence. Once the worker confirms neither
+        occurred, the coordinator records the refusal once and verifies it in `next.denied`
+        before interrupting. Uncertain evidence or an uncertain write requires human review.
       - **Only the main session reports to the script.** The script cannot tell a subagent from it, and
         two writers could report the same thing twice. A subagent runs `prove-guard` and nothing else.
       - **The script parks tickets by itself**, at a limit or when a ticket is no longer ready, and answers
