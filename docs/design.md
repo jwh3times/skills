@@ -90,6 +90,8 @@ The machine config is a shell-style `KEY=value` file.
 
 For independent releases in one repository, the root `Scheme` lists the products. The release
 scripts take `--product <slug>` and read release settings under `products/<slug>/docs/agents/`.
+The root `Product directory` can replace `products` with an npm workspace directory such as
+`apps`. A batch prepares all selected changelogs before making one stamp commit.
 The [product release procedure](../settings/releases.md#product-scoped-stamp-on-tag) describes
 which merges receive each product's tag and how to check them.
 
