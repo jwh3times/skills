@@ -14,6 +14,44 @@ const windows = process.platform === "win32";
 const skill = (file) => readFileSync(path.join(import.meta.dirname, "../skills/deliver", file), "utf8").replaceAll("\r\n", "\n");
 const briefs = skill("briefs.md");
 
+test("coordinator and worker cover Git status access and successful commands with denials", () => {
+  const preflight = skill("SKILL.md").split("## 2. Preflight")[1].split("Then plan")[0];
+  const shell = briefs.split("## Shell")[1].split("## Refusals")[0];
+  for (const instructions of [preflight, shell]) {
+    assert.match(instructions, /git status/);
+    assert.match(instructions, /host [^.]*required and already authorized/);
+    assert.match(instructions, /Skip optional\s+diagnostics without a verified route/);
+  }
+  assert.match(preflight, /on resume/);
+  assert.match(preflight, /missing or uncertain[^.]*stop before starting or resuming/);
+  assert.match(shell, /Stop and report if\s+>\s+required access is uncertain or missing/);
+  const refusals = briefs.split("## Refusals")[1].split("## Implement")[0];
+  assert.match(refusals, /permission denial in a warning counts as a refusal even with exit code 0/);
+});
+
+test("delivery claim, cleanup and shared claim pass one literal assignee", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "delivery args "));
+  try {
+    const bash = windows ? path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe") : "bash";
+    const coordinator = skill("SKILL.md");
+    const commands = [coordinator, skill("../../settings/dev-flow.md")]
+      .flatMap((body) => [...body.matchAll(/\x60gh issue edit <n> (--(?:add|remove)-assignee) (['"]?@me['"]?)\x60/g)]);
+    assert.deepEqual(commands.map(([, flag]) => flag), ["--add-assignee", "--remove-assignee", "--add-assignee"]);
+    if (!windows) for (const [, , value] of commands) assert.equal(value, "'@me'");
+    // Capture native arguments without invoking gh or executing arbitrary skill text.
+    const script = commands.map(([, flag, value]) => `git rev-parse --sq-quote ${flag} ${value} END`).join("\n");
+    const expected = commands.map(([, flag]) => ` '${flag}' '@me' 'END'`);
+    for (const [exe, args, file] of [[bash, [], "args.sh"], ...(windows ? [["pwsh", ["-NoProfile", "-File"], "args.ps1"]] : [])]) {
+      writeFileSync(path.join(cwd, file), script);
+      const output = execFileSync(exe, [...args, file], { cwd, encoding: "utf8" });
+      assert.deepEqual(output.trimEnd().split(/\r?\n/), expected);
+    }
+    assert.match(coordinator, /Verify each\s+write separately with `gh issue view <n> --json assignees`/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 function fixture(check) {
   const cwd = realpathSync.native(mkdtempSync(path.join(tmpdir(), "delivery checks ")));
   try {
