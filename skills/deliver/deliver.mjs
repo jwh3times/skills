@@ -25,7 +25,10 @@
 // not a path behind a variable or another program.
 //
 // `plan` takes a spec (its open child tickets, or itself when it has none), tickets, or both. A spec
-// whose child tickets have all closed is left out as done. It changes nothing, and returns:
+// whose child tickets have all closed is left out as done. It changes nothing. A Git permission
+// denial stops the checks immediately, even on exit zero. The plan then returns only `ready: false`,
+// the single `git-permission` refusal in `refusals`, an empty `leftOut` and a null `order`. The same
+// denial during `start` or `resume` is an error and leaves the record unchanged. Otherwise plan returns:
 //   - `shell` for repository checks, repeated in each assignment and rediscovered on resume;
 //   - `tickets` in the order to do them, each with its `route` (the skill that works it), its text
 //     and the held paths it is likely to touch. Only the repository owner's text is in there;
