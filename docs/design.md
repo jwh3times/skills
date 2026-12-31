@@ -1248,6 +1248,13 @@ per-project install and the shared scripts are recorded under Architecture.
         against the owner's session and checkout, then verifies the shell and tools before work.
         Native Bash runs the checks directly. From PowerShell the worker calls Git Bash with
         one literal check at a time so hooks can inspect it and the caller gets its exit status.
+      - **Check access separately from the shell** (skills#314). Before planning and on resume,
+        the coordinator checks how it and its workers can run Git diagnostics. Even `git status`
+        can read the user's global ignore file. Use the host on the first attempt only where
+        required and already authorized. Without a verified route, skip optional diagnostics
+        and stop if the work is required. A permission warning still counts as a refusal when
+        Git exits successfully. For issue assignment and removal, quote `'@me'` so PowerShell
+        passes it literally, then read the assignees back after each write.
     - **Outcomes** (built 2026-12-27, skills#266): the agent reports what happened with
       `deliver.mjs event`, one event at a time, and the answer is the next action, so no limit
       depends on an agent counting. The events and actions are listed at the top of the script. A
