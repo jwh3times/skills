@@ -135,6 +135,32 @@ test("a reported policy retry cannot be parked or granted and a refused merge st
   });
 });
 
+test("322: worker initialization refusal reaches the replacement before any work resumes", () => {
+  interrupted("waiting", ({ run, steps, land, ticketOf, resume }) => {
+    land(4);
+    steps.started(5);
+    const settled = ticketOf(4);
+    const text = "Worker brief read refused at shell launch after D7, stopped without retry";
+    // Replay the coordinator's documented command, without the fixture's default refusal flags.
+    const outcomes = readSkill("SKILL.md").split("## 5. Outcomes")[1].split("## 6.")[0];
+    const interruption = outcomes.split("**No outcome of a ticket:**")[1]?.split("\n\n")[0] ?? "";
+    const commands = [...interruption.matchAll(/`(event denied [^`]+)`/g)];
+    for (const [, command] of commands) run(...words(command), "--ticket", 5, "--session", "runner", "--text", text);
+    const expected = [{ ticket: 5, text }];
+    assert.deepEqual(run("next").next.denied, expected);
+    const procedure = interruption.replace(/\s+/g, " ");
+    assert.match(procedure, /Only when the worker confirms no retry and no refused merge, record the refusal exactly once before interrupting/);
+    assert.ok(procedure.includes("If absent from the saved history, use `" + commands[0][1] + "`"));
+    assert.equal(ticketOf(5).state, "implementing");
+    assert.equal(ticketOf(6).state, "waiting");
+    const replacement = resume();
+    assert.deepEqual(step(replacement), ["implement", 5]);
+    assert.deepEqual(replacement.next.denied, expected);
+    assert.deepEqual(ticketOf(4), settled);
+    assert.equal(ticketOf(6).state, "waiting");
+  });
+});
+
 test("refusal history reaches replacements and resume even without a PR", () => {
   interrupted("implementing", ({ run, event, resume }) => {
     assert.throws(() => event("park", 4, "--why", "decision", "--text", "scope", "--retried", "yes"), /does not take --retried/);
@@ -2129,6 +2155,18 @@ function withCalls(fn) {
 
 // What is written as one command, with a stand-in for each value.
 const words = (command) => command.replace(/<[^>]*>|"[^"]*"/g, "x").trim().split(/\s+/);
+
+test("322: an assignment supplies the launch procedure without another brief read", () => {
+  const skill = readSkill("SKILL.md").split("**Refusals come first.**")[1]?.split("\n\n")[0].replace(/\s+/g, " ") ?? "";
+  const briefs = readSkill("briefs.md");
+  const shell = briefs.split("## Shell\n")[1].split("## Refusals")[0].replace(/\n>\s*/g, " ");
+  assert.match(skill, /Embed \*\*Shell\*\*, \*\*Refusals\*\* and the applicable task brief in full/);
+  assert.match(shell, /Never read `briefs\.md` to get started/);
+  assert.match(shell, /PowerShell leave the execution tool's shell override unset\. Use `& '<Git Bash>' -c '<check>'/);
+  const refusals = briefs.split("## Refusals\n")[1].split("## Implement")[0].replace(/\n>\s*/g, " ");
+  assert.match(refusals, /retry disposition to the coordinator for recording before interruption/);
+  assert.match(refusals, /Never repeat it through another launcher/);
+});
 
 test("refusal history and the retry decision are required in delegated checks", () => {
   const skill = readSkill("SKILL.md");
