@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { runCommand } from "../skills/deliver/deliver.mjs";
+import { validateRepository } from "./check-docs.mjs";
 import { fakeGitHub, issue, REPO } from "./deliver-fakes.mjs";
 import { splitCommands } from "./guard.mjs";
 
@@ -39,6 +40,32 @@ test("coordinator and worker cover Git status access and successful commands wit
   assert.match(shell, /Stop and report if\s+>\s+required access is uncertain or missing/);
   const refusals = briefs.split("## Refusals")[1].split("## Implement")[0];
   assert.match(refusals, /permission denial in a warning counts as a refusal even with exit code 0/);
+});
+
+test("325: required checks inherit the access needs of nested Git diagnostics", (t) => {
+  // Discover the real check's Git operation without reading any user configuration.
+  const git = t.mock.method(childProcess, "execFileSync", () => "");
+  syncBuiltinESMExports();
+  try {
+    validateRepository(import.meta.dirname);
+  } finally {
+    git.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const [program, args] = git.mock.calls[0].arguments;
+  assert.equal(program, "git");
+  assert.ok(args.includes("ls-files") && args.includes("--exclude-standard"));
+  const preflight = skill("SKILL.md").split("## 2. Preflight")[1].split("Then plan")[0].replace(/\s+/g, " ");
+  const shell = briefs.split("## Shell")[1].split("## Refusals")[0].replace(/[>\s]+/g, " ");
+  for (const [role, text] of [["coordinator", preflight], ["worker", shell]]) {
+    assert.ok(text.includes("node scripts/check-docs.mjs") && text.includes("git ls-files"), role + " misses Git inside check-docs");
+    assert.match(text, /enclosing command and its subprocesses/);
+  }
+  assert.match(preflight, /Trace required checks .*npm scripts and Node helpers/);
+  assert.match(preflight, /Pass each check's route and evidence in the Shell block/);
+  assert.match(preflight, /If coverage is uncertain, stop before planning or resuming/);
+  assert.match(shell, /Verify the supplied route .*before the first invocation/);
+  assert.match(shell, /Stop and report any gap before running the check/);
 });
 
 test("delivery claim, cleanup and shared claim pass one literal assignee", () => {
