@@ -20,13 +20,21 @@ opts in to [unattended delivery](#unattended-delivery) separately.
 | `test-prover` | Proves a change's new tests in a scratch worktree: each runs on its own and matches a test, goes red with the fix reverted, and catches each changed guard being broken. Runs in a subagent of its own; `open-pr` runs it when a branch adds tests. |
 | `ci-triage` | Reads a red check, read-only: the failing step, the log's first error, the repository's known reds and `main`'s runs, and classes it known red, runner/infra, likely flake, real failure or unknown. Runs in a subagent of its own. `land`, `dependabot` and `deliver` run it. Reads `land`'s `land.mjs` for the required checks when `land` is installed beside it. |
 | `records-audit` | Audits the board, the trackers, the follow-up wiki and the changelog against each other, read-only, and names the fix for each finding; run it weekly. |
+| `memory-audit` | Compares provider memory with repo docs in both directions. Flags stale notes and drafts shared guidance. Read-only. |
 | `deliver` | Takes a planned batch of ready tickets through implementation, review and merge one at a time. Only the user can start or resume a run. See [Unattended delivery](#unattended-delivery). |
 | `tldr` | Catches the user up in about ten lines: what the session did and why, what waits on them, and the next step, checked against the live state of its branches, PRs and issues. Read-only. |
+
+## Audit project memory
+
+Run `/memory-audit` for all project sources available in the session or name providers, for
+example `/memory-audit claude codex antigravity`. Supply project notes or a scoped export for
+any provider the session cannot read. The report identifies gaps in coverage and proposes
+edits to both memory and documentation. Review shared wording before retiring local notes.
 
 ## Install, and later update
 
 ```bash
-npx skills add jwh3times/skills -s end-session -s handoff -s lets-go -s open-pr -s land -s dependabot -s docs-updater -s what-next -s test-prover -s ci-triage -s records-audit -s deliver -s tldr -a codex --copy -y
+npx skills add jwh3times/skills -s end-session -s handoff -s lets-go -s open-pr -s land -s dependabot -s docs-updater -s what-next -s test-prover -s ci-triage -s records-audit -s memory-audit -s deliver -s tldr -a codex --copy -y
 node scripts/sync-agents.mjs   # mirror .agents/skills/ into .claude/skills/, write the AGENTS.md blocks
 ```
 

@@ -34,7 +34,7 @@ opts in separately. The `consumer-drift` issue lists which consumers are behind 
 ## Goal
 
 Publish the skills the user wrote — `open-pr`, `land`, `dependabot`, `end-session`, `handoff`,
-`lets-go`, `docs-updater`, `what-next`, `test-prover`, `ci-triage`, `records-audit`, `deliver` and
+`lets-go`, `docs-updater`, `what-next`, `test-prover`, `ci-triage`, `records-audit`, `memory-audit`, `deliver` and
 `tldr` — from this one repository, installable into any repository. Installing adapts a skill to its
 repository, but **by writing settings, not by editing the skill**: the skill body stays identical
 everywhere so fixes flow to every repository by re-running the install (see Install and update).
@@ -514,6 +514,11 @@ the best version, which keeps the catalog above short.
   the branch's number and the issue disagree, or finishing versus slice is unclear, ask before
   creating the PR. Refreshing an existing PR's body keeps its link line. With `Issue link: none`
   the body is written as before.
+
+**memory-audit**
+- Compare project notes exposed by the provider or supplied by the user with maintained repo
+  guidance in both directions. Report coverage and propose edits in the session. Keep local
+  details private and promote verified shared rules through the repo's usual docs workflow.
 
 **end-session**
 - Use the memory directory the harness supplies; never derive the slug (LB); with none named,
