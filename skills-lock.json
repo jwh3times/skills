@@ -131,6 +131,11 @@
       "sourceType": "local",
       "computedHash": ""
     },
+    "memory-audit": {
+      "source": ".",
+      "sourceType": "local",
+      "computedHash": "2f41ef04909e1c1fb716128c715443da1591ef8b6a111fcd3fec9f4a61621f79"
+    },
     "open-pr": {
       "source": ".",
       "sourceType": "local",
