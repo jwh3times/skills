@@ -59,12 +59,14 @@ test("325: required checks inherit the access needs of nested Git diagnostics", 
   const shell = briefs.split("## Shell")[1].split("## Refusals")[0].replace(/[>\s]+/g, " ");
   for (const [role, text] of [["coordinator", preflight], ["worker", shell]]) {
     assert.ok(text.includes("node scripts/check-docs.mjs") && text.includes("git ls-files"), role + " misses Git inside check-docs");
-    assert.match(text, /enclosing command and its subprocesses/);
   }
   assert.match(preflight, /Trace required checks .*npm scripts and Node helpers/);
+  assert.match(preflight, /For each role verify that the authorized route covers the enclosing command and its subprocesses/);
+  assert.match(preflight, /Approval for Git alone does not authorize a wrapper/);
   assert.match(preflight, /Pass each check's route and evidence in the Shell block/);
   assert.match(preflight, /If coverage is uncertain, stop before planning or resuming/);
-  assert.match(shell, /Verify the supplied route .*before the first invocation/);
+  assert.match(shell, /Verify the supplied route and evidence for each required check before the first invocation/);
+  assert.match(shell, /Confirm coverage for the enclosing command and its subprocesses for your role and each delegate/);
   assert.match(shell, /Stop and report any gap before running the check/);
 });
 
