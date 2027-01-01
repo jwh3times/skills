@@ -181,6 +181,24 @@ test("refusal history reaches replacements and resume even without a PR", () => 
   });
 });
 
+test("325: a nested Git warning on exit zero carries forward without retry", () => {
+  const refusals = readSkill("briefs.md").split("## Refusals")[1].split("## Implement")[0].replace(/\n>\s*/g, " ");
+  assert.match(refusals, /permission denial in a warning counts as a refusal even with exit code 0/);
+  assert.match(refusals, /Never repeat it through another launcher.*wrapper, privilege level, worker or later assignment/);
+  assert.match(refusals, /Report both the enclosing check and the refused subprocess/);
+  withRun([issue(4), issue(5), issue(6)], ({ steps, event, stateOf }) => {
+    steps.started(4);
+    const text = "check-docs exited 0, git ls-files warning: unable to access global ignore: Permission denied";
+    const park = (ticket, reason) => event("park", ticket, "--why", "denied", "--text", reason, "--retried", "no");
+    const { next } = park(4, text);
+    assert.deepEqual(next.denied, [{ ticket: 4, text }]);
+    assert.deepEqual([next.action, next.ticket], ["start", 5]);
+    steps.started(5);
+    const stopped = park(5, "Same required check already refused, skipped").next;
+    assert.deepEqual([stopped.action, stopped.why, stateOf(6)], ["halt", "two-parks", "waiting"]);
+  });
+});
+
 test("a reported policy retry halts delivery even after a successful check", () => {
   withRun([issue(4)], ({ upTo, event }) => {
     upTo("opened", 4);

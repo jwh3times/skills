@@ -1264,6 +1264,11 @@ per-project install and the shared scripts are recorded under Architecture.
         and stop if the work is required. A permission warning still counts as a refusal when
         Git exits successfully. For issue assignment and removal, quote `'@me'` so PowerShell
         passes it literally, then read the assignees back after each write.
+      - **Trace Git calls inside required checks** (skills#325). For example, `check-docs.mjs`
+        runs `git ls-files --exclude-standard`, which can read the global ignore file. Preflight
+        verifies access for each role across the whole command and its subprocesses. Workers
+        check the supplied route and evidence before running the check. On refusal they report
+        both the check and the denied operation when known so another wrapper cannot hide a retry.
     - **Outcomes** (built 2026-12-27, skills#266): the agent reports what happened with
       `deliver.mjs event`, one event at a time, and the answer is the next action, so no limit
       depends on an agent counting. The events and actions are listed at the top of the script. A
