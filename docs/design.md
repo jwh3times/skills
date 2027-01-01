@@ -28,7 +28,8 @@ command, which each consumer takes at its next refresh. By 2026-11-27 every cons
 `consumer-drift` report at `e8d3c96`). `deliver` written 2026-12-27 (Decision 18, the
 `delivery.md` catalog) and added to the shared install command after full runs in Claude Code
 (2026-12-28, #270) and Codex (2026-12-29, #271). Each consumer takes it at its next refresh and
-opts in separately. The `consumer-drift` issue lists which consumers are behind `main` and on what
+opts in separately. `memory-audit` was written 2027-01-01 and added to the shared install command.
+The `consumer-drift` issue lists which consumers are behind `main` and on what
 (Decision 10), along with any Node pin the Dependabot review's setup script lacks (#214).
 
 ## Goal
@@ -148,7 +149,7 @@ PG PressGolf, VA valleys-at-ashebrook-hoa; TI TirelessInvest joined after this s
 column in it. Kind: **value** (command, path, name), **toggle** (a shared
 step on or off), **step** (selects one of several implementations), **hook** (repo-only steps).
 
-### `docs/agents/workspace.md` — new; read by every skill but `land`, `dependabot`, `what-next`, `test-prover`, `ci-triage` and `tldr`
+### `docs/agents/workspace.md` — read by `open-pr`, `end-session`, `handoff`, `lets-go`, `docs-updater`, `records-audit` and `deliver`
 
 | Setting | Found | Kind |
 | --- | --- | --- |
