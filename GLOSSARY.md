@@ -36,3 +36,35 @@ _Avoid_: Park, skip, block
 **Halt**:
 To end a **delivery run** before its list is done, because continuing could make things worse.
 _Avoid_: Stop, abort, park
+
+### Panel
+
+**Panel**:
+A group of independent **participants** working from one **brief** to improve an idea, spec or plan.
+
+**Brief**:
+The shared starting point for a **panel**. It contains the original material, the goals and
+boundaries already agreed, and the questions that remain open.
+
+**Binding constraint**:
+A requirement or settled decision that every proposal must respect. A **participant** can
+challenge it with evidence, but only the user can change it.
+
+**Participant**:
+One independent session on a **panel**. Two sessions using the same model at different effort
+levels are two participants.
+
+**Cross-review**:
+An assessment by each **participant** of the other proposals against the **brief**, with the
+authors' identities withheld.
+
+**Rebuttal**:
+A **participant**'s response to anonymous critiques of its own proposal, including any revisions.
+
+**Synthesis**:
+One coherent revision of the original idea, spec or plan that combines the strongest compatible
+parts of the proposals within the **brief**.
+
+**Final review**:
+An independent check of the **synthesis** against the **brief** and the proposals for omissions,
+conflicts and new problems.
