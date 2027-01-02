@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -53,15 +53,15 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
     return { isolation: "unavailable" };
   }
 
-  async function invoke(path, args, cwd, input) {
-    if (!policy) return send(path, args, cwd, input);
+  async function invoke(path, args, cwd, input, controls) {
+    if (!policy) return send(path, args, cwd, input, controls);
     const file = join(cwd, "policy.json");
     const folder = join(cwd, ".agents", "agents");
     const agent = join(folder, "panel-packet.md");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(agent, policy.agent, { flag: "wx", mode: 0o600 });
     writeFileSync(file, policy.settings, { flag: "wx", mode: 0o600 });
-    const response = await send(path, args, cwd, input);
+    const response = await send(path, args, cwd, input, controls);
     if (readFileSync(file, "utf8") !== policy.settings || readFileSync(agent, "utf8") !== policy.agent) throw new Error();
     rmSync(file);
     rmSync(agent);
@@ -70,16 +70,55 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
     return response;
   }
 
-  function send(path, args, cwd, input) {
+  function send(path, args, cwd, input, { timeoutMs = 180000, signal } = {}) {
     return new Promise((resolve) => {
+      const windows = process.platform === "win32";
       const command = launch(path, [...flags, ...args, ...stdin], {
-        cwd, env: environment(), windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
+        cwd, env: environment(), windowsHide: true, detached: !windows,
       });
-      const child = execFile(...command, (error, stdout, stderr) => {
-        const failure = error?.killed ? "interrupted" : classifyError?.(stdout, stderr);
-        resolve(error || failure ? { failure: failure ?? "provider" } : { stdout });
+      let stopped;
+      const child = spawn(...command);
+      let stdout = "";
+      let stderr = "";
+      let bytes = 0;
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding("utf8").on("data", (data) => {
+          bytes += Buffer.byteLength(data);
+          if (bytes > 4 * 1024 * 1024) return stop("invalid response");
+          if (stream === child.stdout) stdout += data;
+          else stderr += data;
+        });
+      }
+      child.on("error", () => stop("provider"));
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+        if (stopped) return resolve({ failure: stopped });
+        const temporary = code !== 0 && (code === 75 || /\b(ETIMEDOUT|ECONNRESET|EAI_AGAIN|HTTP 429|HTTP 503)\b/.test(stderr));
+        const failure = classifyError?.(stdout, stderr) ??
+          (temporary ? "transient" : undefined);
+        resolve(code !== 0 || failure ? { failure: failure ?? "provider" } : { stdout });
       });
-      child.stdin.on("error", () => resolve({ failure: "input" }));
+      function stop(reason) {
+        if (stopped || !child.pid) return;
+        stopped = reason;
+        // The selected CLI may be a launcher whose process owns no model session itself.
+        if (windows) {
+          const kill = join(process.env.SystemRoot, "System32", "taskkill.exe");
+          const result = spawnSync(kill, ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true });
+          if (result.status !== 0) child.kill();
+        } else {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch (error) {
+            if (child.exitCode === null) child.kill("SIGKILL");
+          }
+        }
+      }
+      const cancel = () => stop("cancelled");
+      signal?.addEventListener("abort", cancel);
+      const timer = setTimeout(() => stop("timeout"), timeoutMs);
+      child.stdin.on("error", () => stop("input"));
       child.stdin.end(encode(input));
     });
   }
@@ -109,7 +148,7 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
     }
   }
 
-  async function execute({ id, model, effort, provider, perspective }, packet, fingerprint) {
+  async function execute({ id, model, effort, provider, perspective }, packet, fingerprint, controls) {
     const result = {
       id, requested: { provider, model, effort }, observed: { model: "unknown", effort: "unknown" },
       usage: "unknown",
@@ -132,7 +171,7 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
         instruction: 'Using only this packet, return JSON {"proposal":"standalone revision in the requested form"}.' +
           " Respect binding constraints and settled decisions. Include evidence and open questions. Use no tools.",
         ...packet, perspective,
-      });
+      }, controls);
       if (failure) return { ...result, failure };
       if (readdirSync(cwd).length) return { ...result, failure: "isolation" };
       try {
