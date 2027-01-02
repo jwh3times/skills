@@ -182,7 +182,7 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
         const { proposal, decisions, reviews } = JSON.parse(text);
         if (packet.peers) return { ...result, reviews };
         if (typeof proposal !== "string" || !proposal.trim()) throw new Error();
-        if (packet.instruction) {
+        if (controls.requireDecisions) {
           if (!Array.isArray(decisions) || !decisions.length ||
               !decisions.every((d) => typeof d === "string" && d.trim())) throw new Error();
           return { ...result, proposal, decisions };

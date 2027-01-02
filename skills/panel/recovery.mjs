@@ -140,10 +140,10 @@ export async function dispatch(dir, record, plan, resume, approval, signal) {
   if (complete) return final;
   const { inputRevision, brief } = record;
   const save = (stage) => saveStage(join(dir, "proposals.json"), {
-    plan, stage, results, attempts, ...round,
+    plan, stage, results, attempts, ...(round.reviewKey && round.reviewKey !== reviewKey() ? { anonymity } : round),
     coverage: results.every((r) => r?.proposal) && (!peer || round.complete) ? "full" : "reduced",
   });
-  if (peer && prior?.reviewKey) {
+  if (peer && prior?.reviewKey === reviewKey()) {
     Object.assign(round, { reviewKey: prior.reviewKey, mappings: prior.mappings, reviews: prior.reviews });
   }
   save("proposals");
@@ -158,7 +158,7 @@ export async function dispatch(dir, record, plan, resume, approval, signal) {
         attempts.push(attempt);
         save(stage);
         const response = await adapters[provider].execute(participant, packet,
-          plan.capabilities[id].fingerprint, { timeoutMs: plan.timeoutMs, signal });
+          plan.capabilities[id].fingerprint, { timeoutMs: plan.timeoutMs, signal, requireDecisions: peer });
         const result = validate(response, packet, i);
         outputs[i] = result;
         attempt.status = result.failure ?? "completed";

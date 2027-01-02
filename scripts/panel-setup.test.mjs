@@ -76,7 +76,14 @@ function confirmed(t, perspectives = []) {
 }
 
 test("peer scoring protects independent packets and counts only valid assessments", (t) => {
-  const { dir, install, ok, run, runId, file, plan, calls } = confirmed(t, ["Recovery"]);
+  const { dir, env, install, ok, run, runId, file, plan, calls } = confirmed(t, ["Recovery"]);
+  // Fix random draws at the system boundary so the order check cannot flake.
+  writeFileSync(join(dir, "draws.cjs"), `
+    const draws = [0, 1, 0, 0, 0];
+    require("node:crypto").randomInt = (limit) => (draws.shift() ?? 0) % limit;
+    require("node:module").syncBuiltinESMExports();
+  `);
+  env.NODE_OPTIONS = "--require ./draws.cjs";
   install("codex", "--model <MODEL>", "Logged in", `
     if (args === "--version") {
       console.log("codex-cli 0.180.0");
@@ -133,10 +140,13 @@ test("peer scoring protects independent packets and counts only valid assessment
   assert.equal(result.coverage, "reduced");
   assert.ok(result.anonymity);
   const labels = new Set();
+  const orders = new Set();
   for (const [i, model] of models.entries()) {
     const packet = JSON.parse(readFileSync(join(dir, ".git", model), "utf8"));
     assert.doesNotMatch(JSON.stringify(packet), /withheld-canary|Recovery|oak|ash|elm|fir|codex|\bp[1-4]\b/);
-    assert.deepEqual(packet.peers.map((p) => p.proposal).sort(), ["A", "B", "C"].filter((_, j) => i !== j));
+    const drafts = packet.peers.map((p) => p.proposal);
+    if (drafts.length === 2) orders.add(drafts[0] < drafts[1]);
+    assert.deepEqual(drafts.sort(), ["A", "B", "C"].filter((_, j) => i !== j));
     for (const peer of packet.peers) {
       assert.deepEqual(Object.keys(peer).sort(), ["decisions", "label", "proposal"]);
       assert.deepEqual(peer.decisions, ["store", "sync"]);
@@ -144,6 +154,7 @@ test("peer scoring protects independent packets and counts only valid assessment
     }
   }
   assert.equal(labels.size, 9);
+  assert.equal(orders.size, 2);
   assert.deepEqual(result.reviews.map((r) => r.failure), [undefined, undefined, "invalid response", "invalid response"]);
   const [a, b, c] = result.comparison;
   assert.equal(a.id, "p1");
@@ -161,6 +172,12 @@ test("peer scoring protects independent packets and counts only valid assessment
   assert.equal(revised.comparison[0].overall.mean, 4);
   assert.equal(revised.comparison[1].overall.mean, 2.5);
   assert.equal(calls().filter((s) => s.startsWith("codex exec")).length, 12);
+  request.participants[0].model = request.participants[1].model = "fir";
+  writeFileSync(file, JSON.stringify(request));
+  const paused = ok("resume", runId, ok("resume", runId, file).approval, file);
+  assert.equal(paused.stage, "paused");
+  assert.equal(paused.reviews, undefined);
+  assert.equal(paused.mappings, undefined);
 });
 
 function quick(t, behavior = "") {
