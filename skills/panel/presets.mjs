@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { discover, providers } from "./discovery.mjs";
-import { capabilities } from "./codex.mjs";
+import { codex } from "./codex.mjs";
+import { claude } from "./claude.mjs";
+
+export const adapters = { codex, claude };
 
 const config = join(homedir(), ".config", "panel", "presets.json");
 const weights = { alignment: 25, feasibility: 20, simplicity: 15, completeness: 15,
@@ -89,9 +92,29 @@ function support({ provider, model, effort }, inventory) {
   return "unknown";
 }
 
-export function setup(file) {
+export function checkClaude(model, effort) {
+  const selection = { provider: "claude", model, effort };
+  validateSelection(selection);
   const inventory = discover();
-  if (inventory.codex.auth === "authenticated") inventory.codex.adapter = capabilities().isolation;
+  requireValid(inventory.claude.auth === "authenticated" && effort !== "highest" &&
+    support(selection, inventory) === "unknown");
+  return claude.isolation(selection);
+}
+
+function resolveAdapters(inventory, participants) {
+  const capabilities = {};
+  for (const [i, p] of participants.entries()) {
+    const info = inventory[p.provider];
+    if (info.auth !== "authenticated" || !adapters[p.provider]) continue;
+    const capability = adapters[p.provider].capabilities(p);
+    capabilities["p" + (i + 1)] = capability;
+    if (capability.isolation === "packet") info.adapter = "packet";
+  }
+  return capabilities;
+}
+
+export function setup(file, selections) {
+  const inventory = discover();
   const source = file ?? (existsSync(config) ? config : undefined);
   const presets = source ? read(source) : propose(inventory);
   fields(presets, modes, true);
@@ -103,7 +126,8 @@ export function setup(file) {
     if (synthesizer !== "invoker") statuses[mode].push(support(synthesizer, inventory));
   }
   const version = createHash("sha256").update(JSON.stringify(presets)).digest("hex");
-  return { providers: inventory, presets, version, saved: source === config, support: statuses };
+  const capabilities = resolveAdapters(inventory, selections ?? presets.quick.participants);
+  return { providers: inventory, presets, version, saved: source === config, support: statuses, capabilities };
 }
 
 export function save(version, file) {
@@ -157,7 +181,8 @@ export function preflight(record, file) {
     requireValid(Array.isArray(list) && list.every((p) => [...providers, "invoker"].includes(p)));
   }
   validate(mode, overrides, false);
-  const { presets, saved, providers: inventory } = setup();
+  const { presets, saved, providers: inventory, capabilities } =
+    setup(undefined, mode === "quick" ? overrides.participants : []);
   const preset = { ...presets[mode], ...overrides };
   const { synthesizer, weights, trustedCalls } = preset;
   const participants = preset.participants.map((p, i) => ({
@@ -177,16 +202,16 @@ export function preflight(record, file) {
   };
   const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
   const sharingApproved = !missingSharing.brief.length && !missingSharing.peers.length;
-  const adapter = mode === "quick" && inventory.codex.adapter === "packet" ? capabilities() : undefined;
-  const runnable = sharingApproved && synthesizer === "invoker" && adapter?.isolation === "packet" &&
-    participants.every((p) => p.provider === "codex" && p.effort !== "highest" && statuses[p.id] === "unknown");
+  const runnable = sharingApproved && synthesizer === "invoker" &&
+    participants.every((p) => capabilities[p.id]?.isolation === "packet" &&
+      p.effort !== "highest" && statuses[p.id] === "unknown");
   if (runnable) stages[0].runnable = true;
   const plan = {
     runId: record.runId, version: record.version, mode, providers: inventory,
     participants,
     synthesizer, weights: Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, value / total])),
     stages, calls, support: statuses, recipients: { brief, peers }, missingSharing,
-    sharingApproved, adapter,
+    sharingApproved, capabilities,
     executionConfirmation: !saved || Object.keys(overrides).length > 0 || calls.maximum > Math.min(trustedCalls, 20),
     runnable,
   };

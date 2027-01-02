@@ -127,6 +127,119 @@ function quick(t, behavior = "") {
   return { ...setup, request, read };
 }
 
+function mixed(t, behavior = "") {
+  const setup = quick(t);
+  const { install, request } = setup;
+  request.share.brief.push("claude");
+  request.participants[1] = { provider: "claude", model: "sonnet", effort: "medium" };
+  install("claude", "--model <model>\n--effort <level>  Effort level\n    (low, medium, high, max)",
+    '{"loggedIn":true}', `
+    if (args === "--version") {
+      console.log("2.1.310 (Claude Code)");
+      process.exit(0);
+    }
+    const fs = require("node:fs");
+    const input = JSON.parse(fs.readFileSync(0, "utf8"));
+    const mode = ${JSON.stringify(behavior)};
+    const emit = (event) => console.log(JSON.stringify(event));
+    const model = input.brief && mode === "fallback" ? "claude-opus-4-6" : "claude-sonnet-4-6";
+    const init = { type: "system", subtype: "init", model, tools: [], mcp_servers: [], plugins: [], skills: [] };
+    if (mode === "tool") init.tools.push("Read");
+    if (mode === "mcp") init.mcp_servers.push({ name: "remote" });
+    if (input.brief && mode === "effort") init.effort = "low";
+    emit(init);
+    emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
+    if (input.brief) {
+      const log = require("node:path").join(__dirname, ".git", "second");
+      fs.writeFileSync(log, JSON.stringify({ args, input, cwd: process.cwd(), files: fs.readdirSync("."),
+        secret: process.env.OTHER_SECRET }));
+    }
+    if (input.brief && mode === "auth") {
+      emit({ type: "assistant", error: "authentication_failed", message: { content: [] } });
+      process.exitCode = 1;
+      return;
+    }
+    if (input.brief && mode === "event") emit({ type: "tool_progress" });
+    const result = !input.brief ? "isolated" : mode === "malformed" ? "{" : '{"proposal":"Claude draft"}';
+    emit({ type: "assistant", message: { model, content: [{ type: "text", text: result }] } });
+    emit({ type: "result", subtype: "success", is_error: false, result,
+      stop_reason: input.brief && mode === "partial" ? "max_tokens" : "end_turn",
+      usage: { input_tokens: 9, cache_read_input_tokens: 5, output_tokens: 3, other: "credential-canary" } });
+    process.exitCode = 0;
+  `);
+  return setup;
+}
+
+test("mixed quick uses isolated Claude Code and Codex packets", (t) => {
+  const { plan, request, ok, runId, file, read } = mixed(t);
+  ok("isolation");
+  assert.equal(plan(request).runnable, false);
+  assert.equal(ok("isolation", "claude", "sonnet", "medium").isolation, "packet");
+  const preflight = plan(request);
+  assert.equal(preflight.runnable, true);
+  assert.equal(preflight.providers.claude.adapter, "packet");
+  assert.deepEqual(preflight.providers.claude.efforts, ["low", "medium", "high", "max"]);
+  const { stage, results } = ok("quick", runId, preflight.approval, file);
+  assert.equal(stage, "synthesis");
+  assert.equal(results[0].proposal, "first draft");
+  assert.deepEqual(results[1], {
+    id: "p2", requested: request.participants[1], observed: { model: "claude-sonnet-4-6", effort: "unknown" },
+    proposal: "Claude draft", usage: { input_tokens: 9, cached_input_tokens: 5, output_tokens: 3 },
+  });
+  const a = read("first");
+  const b = read("second");
+  assert.notEqual(a.cwd, b.cwd);
+  assert.deepEqual(b.files, []);
+  assert.equal(b.secret, undefined);
+  assert.deepEqual(b.input, { ...a.input, perspective: "Simplicity" });
+  for (const flag of ["--print", "--output-format stream-json", "--safe-mode", "--restricted",
+    "--tools=", "--strict-mcp-config", "--no-session-persistence", "--model sonnet", "--effort medium"]) {
+    assert.ok(b.args.includes(flag), flag);
+  }
+});
+
+test("Claude dispatch requires sharing and the verified settings", (t) => {
+  const { plan, request, ok, run, runId, file, calls } = mixed(t);
+  ok("isolation");
+  ok("isolation", "claude", "sonnet", "medium");
+  assert.equal(run("isolation", "claude", "sonnet", "minimal").status, 1);
+  const approved = plan(request);
+  assert.equal(approved.runnable, true);
+  request.participants[1].effort = "high";
+  assert.equal(plan(request).runnable, false);
+  request.participants[1].effort = "medium";
+  request.share.brief.pop();
+  const denied = plan(request);
+  assert.equal(denied.runnable, false);
+  assert.equal(run("quick", runId, denied.approval, file).status, 1);
+  assert.equal(calls().filter((s) => s.startsWith("claude --print")).length, 1);
+});
+
+for (const behavior of ["tool", "mcp"]) {
+  test("Claude isolation rejects exposed " + behavior, (t) => {
+    const { run } = mixed(t, behavior);
+    assert.match(run("isolation", "claude", "sonnet", "medium").stderr, /isolation unavailable/);
+  });
+}
+
+for (const [behavior, failure] of [
+  ["auth", "authentication"], ["fallback", "settings mismatch"], ["effort", "settings mismatch"],
+  ["partial", "invalid response"], ["malformed", "invalid response"], ["event", "invalid response"],
+]) {
+  test("Claude pauses comparison on " + behavior, (t) => {
+    const { plan, request, ok, runId, file } = mixed(t, behavior);
+    ok("isolation");
+    ok("isolation", "claude", "sonnet", "medium");
+    const { stage, results } = ok("quick", runId, plan(request).approval, file);
+    assert.equal(stage, "paused");
+    assert.equal(results[0].proposal, "first draft");
+    assert.equal(results[1].failure, failure);
+    assert.equal(results[1].proposal, undefined);
+    if (behavior === "effort") assert.equal(results[1].observed.effort, "low");
+    if (behavior === "fallback") assert.equal(results[1].observed.model, "claude-opus-4-6");
+  });
+}
+
 test("quick runs concurrent Codex sessions with independent perspectives on the same packet", (t) => {
   const { plan, request, ok, run, runId, file, read, dir } = quick(t);
   const status = () => execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" });

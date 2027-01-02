@@ -61,6 +61,10 @@ function authentication(provider, path) {
 }
 
 function choices(help, option) {
+  if (option === "--effort") {
+    const levels = help.match(/^\s*--effort <level>[^\r\n(]*\s*\(([a-z]+(?:, [a-z]+)+)\)/m);
+    if (levels) return levels[1].split(", ");
+  }
   const line = help.replace(/\r?\n\s+(?=[[(](?:choices|possible values):)/gi, " ")
     .split(/\r?\n/).find((s) => s.trimStart().replace(/^-[a-z],\s+/i, "").startsWith(option + " "));
   const list = line?.match(/(?:choices|possible values): ([\w., "'-]+)[\])]/i);

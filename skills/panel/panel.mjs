@@ -3,8 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setup, save, preflight } from "./presets.mjs";
-import { execute, isolation } from "./codex.mjs";
+import { setup, save, preflight, adapters, checkClaude } from "./presets.mjs";
 
 function revParse(...args) {
   // A separate Git directory may end in whitespace. Remove only Git's line terminator.
@@ -81,7 +80,8 @@ async function quick(record, plan, approval) {
   mkdirSync(dir, { mode: 0o700 });
   const { inputRevision, brief } = record;
   const results = await Promise.all(plan.participants.map((participant) =>
-    execute(participant, { inputRevision, brief }, plan.adapter.fingerprint)));
+    adapters[participant.provider].execute(participant, { inputRevision, brief },
+      plan.capabilities[participant.id].fingerprint)));
   const stage = results.every((r) => r.proposal) ? "synthesis" : "paused";
   const result = { plan, stage, results };
   writeFileSync(join(dir, "proposals.json"), JSON.stringify(result, null, 2), { flag: "wx", mode: 0o600 });
@@ -89,7 +89,8 @@ async function quick(record, plan, approval) {
 }
 
 function main([command, ...args]) {
-  if (command === "isolation" && !args.length) return isolation();
+  if (command === "isolation" && !args.length) return adapters.codex.isolation();
+  if (command === "isolation" && args.length === 3 && args[0] === "claude") return checkClaude(args[1], args[2]);
   if (command === "setup" && args.length <= 1) return setup(...args);
   if (command === "save" && [1, 2].includes(args.length)) return save(...args);
   if ((command === "finish" && args.length === 2) || (command === "preflight" && [1, 2].includes(args.length)) ||
@@ -106,7 +107,7 @@ function main([command, ...args]) {
   }
   if (command === "preview" && args.length === 1) return preview(args[0]);
   if (command === "confirm" && args.length === 2) return confirm(args[1], args[0]);
-  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation | quick RUN APPROVAL FILE | finish RUN FILE");
+  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation [claude MODEL EFFORT] | quick RUN APPROVAL FILE | finish RUN FILE");
 }
 
 try {

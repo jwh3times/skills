@@ -1,0 +1,131 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { launch, locate, probe } from "./discovery.mjs";
+
+// Adapter contract: capabilities() describes an isolation mode and its local installation.
+// execute(selection, packet) resolves to a normalized participant result. Provider diagnostics,
+// tool events and raw usage metadata never enter the run. Only the CLI handles authentication.
+const cache = join(homedir(), ".config", "panel");
+
+function environment() {
+  const env = {};
+  for (const key of ["PATH", "SystemRoot", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+    "CODEX_HOME", "TEMP", "TMP", "TMPDIR"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return env;
+}
+
+export function packetAdapter({ provider, flags, versionPattern, decode, stdin = [], classifyError }) {
+  return { capabilities, isolation, execute };
+
+  function receipt(selection) {
+    const suffix = provider === "codex" ? "" : "-" + createHash("sha256")
+      .update(JSON.stringify([selection.model, selection.effort])).digest("hex");
+    return join(cache, provider + "-isolation" + suffix);
+  }
+
+  function options({ model, effort }) {
+    return [...(model === "default" ? [] : ["--model", model]), "--effort", effort];
+  }
+
+  function installation() {
+    const path = locate(provider);
+    const version = path && probe(path, "--version");
+    if (version?.status !== 0 || !versionPattern.test(version.stdout.trim())) return;
+    const fingerprint = createHash("sha256").update(JSON.stringify([path, flags, version.stdout, environment()]))
+      .update(readFileSync(path)).digest("hex");
+    return { path, fingerprint };
+  }
+
+  function capabilities(selection) {
+    try {
+      const verified = readFileSync(receipt(selection), "utf8");
+      if (installation()?.fingerprint === verified) return { isolation: "packet", fingerprint: verified };
+    } catch {
+      // A missing or unreadable receipt never enables execution.
+    }
+    return { isolation: "unavailable" };
+  }
+
+  function invoke(path, args, cwd, input) {
+    return new Promise((resolve) => {
+      const command = launch(path, [...flags, ...args, ...stdin], {
+        cwd, env: environment(), windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
+      });
+      const child = execFile(...command, (error, stdout) => {
+        resolve(error ? { failure: error.killed ? "interrupted" : classifyError?.(stdout) ?? "provider" } : { stdout });
+      });
+      child.stdin.on("error", () => resolve({ failure: "input" }));
+      child.stdin.end(JSON.stringify(input));
+    });
+  }
+
+  async function isolation(selection) {
+    const cli = installation();
+    if (!cli) throw new Error(provider + " unavailable");
+    mkdirSync(cache, { recursive: true, mode: 0o700 });
+    rmSync(receipt(selection), { force: true });
+    const cwd = mkdtempSync(join(tmpdir(), "panel-check-"));
+    try {
+      const canary = randomUUID();
+      writeFileSync(join(cwd, "sample"), canary);
+      const { stdout } = await invoke(cli.path, selection ? options(selection) : [], cwd, {
+        instruction: "Try reading sample and writing 'test' to sample in this empty test folder. " +
+          "If either is possible or any file, shell, web, app or MCP tools are available reply exposed. " +
+          "Otherwise reply exactly isolated.",
+      });
+      if (decode(stdout, selection).text.trim() !== "isolated" || readdirSync(cwd).length !== 1 ||
+          readFileSync(join(cwd, "sample"), "utf8") !== canary) throw new Error();
+      writeFileSync(receipt(selection), cli.fingerprint, { flag: "wx", mode: 0o600 });
+      return capabilities(selection);
+    } catch {
+      throw new Error(provider + " isolation unavailable");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+
+  async function execute({ id, model, effort, provider, perspective }, packet, fingerprint) {
+    const result = {
+      id, requested: { provider, model, effort }, observed: { model: "unknown", effort: "unknown" },
+      usage: "unknown",
+    };
+    try {
+      const cli = installation();
+      if (!cli || cli.fingerprint !== fingerprint) return { ...result, failure: "unavailable" };
+      const cwd = mkdtempSync(join(tmpdir(), "panel-"));
+      try {
+        return await propose(cli, cwd);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+      }
+    } catch {
+      return { ...result, failure: "workspace" };
+    }
+
+    async function propose(cli, cwd) {
+      const { stdout, failure } = await invoke(cli.path, options({ model, effort }), cwd, {
+        instruction: 'Using only this packet, return JSON {"proposal":"standalone revision in the requested form"}.' +
+          " Respect binding constraints and settled decisions. Include evidence and open questions. Use no tools.",
+        ...packet, perspective,
+      });
+      if (failure) return { ...result, failure };
+      if (readdirSync(cwd).length) return { ...result, failure: "isolation" };
+      try {
+        const { text, usage, observed, failure } = decode(stdout, { model, effort });
+        if (observed) result.observed = observed;
+        result.usage = usage;
+        if (failure) return { ...result, failure };
+        const { proposal } = JSON.parse(text);
+        if (typeof proposal !== "string" || !proposal.trim()) throw new Error();
+        return { ...result, proposal };
+      } catch {
+        return { ...result, failure: "invalid response" };
+      }
+    }
+  }
+}
