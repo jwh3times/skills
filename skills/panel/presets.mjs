@@ -7,7 +7,12 @@ import { discover, providers } from "./discovery.mjs";
 const config = join(homedir(), ".config", "panel", "presets.json");
 const weights = { alignment: 25, feasibility: 20, simplicity: 15, completeness: 15,
   risks: 10, originality: 10, clarity: 5 };
-const modes = ["quick", "balanced", "thorough"];
+const defaults = {
+  quick: { count: 2, limit: 2, effort: "medium" },
+  balanced: { count: 3, limit: 5, effort: "high" },
+  thorough: { count: 3, limit: 5, effort: "highest" },
+};
+const modes = Object.keys(defaults);
 const levels = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 function highest({ efforts }) {
@@ -16,12 +21,16 @@ function highest({ efforts }) {
 
 function propose(inventory) {
   const eligible = providers.filter((p) => inventory[p].installed && inventory[p].auth !== "unauthenticated");
-  const pool = eligible.length ? eligible : providers;
   return Object.fromEntries(modes.map((mode) => {
-    const participants = Array.from({ length: mode === "quick" ? 2 : 3 }, (_, i) => {
+    const { count, effort } = defaults[mode];
+    const compatible = eligible.filter((p) => {
+      const { efforts } = inventory[p];
+      return effort === "highest" || efforts === "unknown" || efforts.includes(effort);
+    });
+    const pool = compatible.length ? compatible : eligible.length ? eligible : providers;
+    const participants = Array.from({ length: count }, (_, i) => {
       const provider = pool[i % pool.length];
-      const effort = mode === "thorough" ? highest(inventory[provider]) : mode === "quick" ? "medium" : "high";
-      return { provider, model: "default", effort };
+      return { provider, model: "default", effort: effort === "highest" ? highest(inventory[provider]) : effort };
     });
     return [mode, { participants, weights, synthesizer: "invoker", rebuttal: false, trustedCalls: 0 }];
   }));
@@ -48,8 +57,8 @@ function validate(mode, preset, complete = true) {
   if (complete) requireValid(Number.isSafeInteger(preset.trustedCalls) && preset.trustedCalls >= 0);
   if ("participants" in preset) {
     const list = preset.participants;
-    requireValid(Array.isArray(list) && list.length >= (mode === "quick" ? 2 : 3) &&
-      list.length <= (mode === "quick" ? 2 : 5));
+    const { count, limit } = defaults[mode];
+    requireValid(Array.isArray(list) && list.length >= count && list.length <= limit);
     list.forEach(validateSelection);
   }
   if ("synthesizer" in preset && preset.synthesizer !== "invoker") validateSelection(preset.synthesizer);
@@ -109,7 +118,7 @@ export function save(version, file) {
 }
 
 function schedule(mode, { participants, synthesizer, rebuttal }) {
-  const authors = participants.map((_, i) => "p" + (i + 1));
+  const authors = participants.map(({ id }) => id);
   const synthesis = synthesizer === "invoker" ? ["invoker"] : ["synthesizer"];
   const stages = [];
   function add(stage, recipients, ...peerContext) {
@@ -126,15 +135,14 @@ function schedule(mode, { participants, synthesizer, rebuttal }) {
     }
   }
   add("synthesis", synthesis, ...material);
-  const planned = stages.reduce((sum, stage) => sum + stage.recipients.length, 0);
   const correction = Number(mode !== "quick");
+  if (correction) add("final-review", authors, "proposals", "synthesis");
+  const planned = stages.reduce((sum, stage) => sum + stage.recipients.length, 0);
   if (correction) {
-    add("final-review", authors, "proposals", "synthesis");
     add("correction", synthesis, ...material, "synthesis", "final reviews");
   }
-  const baseline = planned + (correction ? authors.length : 0);
-  const retries = baseline + correction;
-  return { stages, calls: { planned: baseline, correction, retries, maximum: retries * 2 } };
+  const retries = planned + correction;
+  return { stages, calls: { planned, correction, retries, maximum: retries * 2 } };
 }
 
 export function preflight(record, file) {
@@ -149,11 +157,14 @@ export function preflight(record, file) {
   validate(mode, overrides, false);
   const { presets, saved, providers: inventory } = setup();
   const preset = { ...presets[mode], ...overrides };
-  const { participants, synthesizer, weights, trustedCalls } = preset;
+  const { synthesizer, weights, trustedCalls } = preset;
+  const participants = preset.participants.map((p, i) => ({
+    ...p, id: "p" + (i + 1), perspective: record.perspectives[i],
+  }));
   requireValid(record.perspectives.length <= participants.length);
-  const statuses = Object.fromEntries(participants.map((p, i) => ["p" + (i + 1), support(p, inventory)]));
+  const statuses = Object.fromEntries(participants.map((p) => [p.id, support(p, inventory)]));
   if (synthesizer !== "invoker") statuses.synthesizer = support(synthesizer, inventory);
-  const { stages, calls } = schedule(mode, preset);
+  const { stages, calls } = schedule(mode, { ...preset, participants });
   const authors = participants.map((p) => p.provider);
   const writer = synthesizer === "invoker" ? "invoker" : synthesizer.provider;
   const brief = [...new Set(writer === "invoker" ? authors : [...authors, writer])];
@@ -165,7 +176,7 @@ export function preflight(record, file) {
   const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
   return {
     runId: record.runId, version: record.version, mode, providers: inventory,
-    participants: participants.map((p, i) => ({ ...p, id: "p" + (i + 1), perspective: record.perspectives[i] })),
+    participants,
     synthesizer, weights: Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, value / total])),
     stages, calls, support: statuses, recipients: { brief, peers }, missingSharing,
     sharingApproved: !missingSharing.brief.length && !missingSharing.peers.length,

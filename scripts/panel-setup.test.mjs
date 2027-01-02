@@ -139,6 +139,11 @@ test("setup proposes diverse presets and saves only the reviewed settings", (t) 
   assert.deepEqual(review.support.quick, ["unavailable", "unsupported effort"]);
   assert.equal(run("save", review.version, file).status, 1);
   assert.deepEqual(ok("setup").presets.quick.participants.map((p) => p.provider), ["codex", "claude"]);
+  rmSync(config);
+  install("claude", "--effort <level> (choices: high, max)", '{"loggedIn":true}');
+  const compatible = ok("setup");
+  assert.deepEqual(compatible.presets.quick.participants.map((p) => p.provider), ["codex", "codex"]);
+  assert.equal(compatible.presets.balanced.participants[1].provider, "claude");
 });
 
 test("invalid overrides cannot expand trust or silently change models", (t) => {
