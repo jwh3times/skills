@@ -9,11 +9,49 @@ import test from "node:test";
 import { runCommand } from "../skills/deliver/deliver.mjs";
 import { validateRepository } from "./check-docs.mjs";
 import { fakeGitHub, issue, REPO } from "./deliver-fakes.mjs";
-import { splitCommands } from "./guard.mjs";
+import { evaluate, parsePayload, splitCommands } from "./guard.mjs";
 
 const windows = process.platform === "win32";
 const skill = (file) => readFileSync(path.join(import.meta.dirname, "../skills/deliver", file), "utf8").replaceAll("\r\n", "\n");
 const briefs = skill("briefs.md");
+
+test("349: a continued prover keeps matching D7 out of refusal history", () => {
+  const shell = briefs.split("## Shell")[1].split("## Refusals")[0].replace(/\n>\s*/g, " ").replace(/\s+/g, " ");
+  const refusals = briefs.split("## Refusals")[1].split("## Implement")[0].replace(/[>\s]+/g, " ");
+  // Pass the brief's probe and a subsequent committed read through the real guard.
+  // No shell, Git process or external approval service runs here.
+  const ctx = {
+    platform: "linux", root: "/repo", cwd: "/repo", home: "/home/test",
+    exists: (p) => p === "/repo/.git", missing: (p) => p !== "/repo/.git",
+    readFile: () => null, git: () => null,
+  };
+  const guard = (command) => evaluate(parsePayload(JSON.stringify({
+    tool_name: "Bash", tool_input: { command }, session_id: "owner", permission_mode: "default",
+  })), ctx, { codex: true });
+  const probe = shell.match(/run exactly `([^`]+)` on its own/)[1];
+  const proof = guard(probe);
+  assert.equal(proof.decision, "deny");
+  assert.match(proof.reason, /\[guard D7\].*--session owner --permission-mode default --guarded "\/repo"/);
+  assert.equal(guard("git diff abc1234 def5678 -- src/example.test.ts"), null);
+  assert.ok(refusals.includes("Keep the matching D7 proof out of refusal history"), "D7 proof lacks an explicit exclusion from refusal history");
+  assert.match(refusals, /Preserve all earlier refusals/);
+  assert.match(refusals, /Every subsequent operational denial stops that operation/);
+  assert.match(refusals, /Never repeat it through another launcher/);
+  assert.match(shell, /Require the expected D7 denial matching <owner session, permission mode and guarded folder>/);
+  assert.match(shell, /If missing, unexpected or mismatched, stop without changes and report failed proof/);
+  assert.match(shell, /A match completes only the guard check\. Then verify the shell/);
+  assert.match(shell, /Verify the supplied route and evidence for each required check before the first invocation/);
+  assert.match(shell, /Describe only the operation being requested and the access it needs/);
+  assert.match(shell, /read-only committed diff, specify the revisions and scope\. Describe scratch worktree creation separately/);
+  const coordinator = skill("SKILL.md").replace(/\s+/g, " ");
+  assert.match(coordinator, /Only the expected D7 response to this standalone probe satisfies the guard prerequisite\. It grants no permissions/);
+  assert.match(coordinator, /Stop on missing, unexpected or mismatched proof/);
+  const handoff = coordinator.split("**Refusals come first.**")[1].split("1. Report a refused merge")[0];
+  assert.match(handoff, /Repeat standalone proof for every fresh, continued, replacement and delegated assignment/);
+  assert.match(handoff, /owner's D7 session, permission mode and guarded folder/);
+  assert.match(handoff, /Do not record a matching D7 proof as a refusal/);
+  assert.match(handoff, /Preserve prior refusals and apply the rules below to any subsequent denial/);
+});
 
 test("coordinator and workers distinguish route evidence from future approval", () => {
   for (const text of [skill("SKILL.md").split("Then plan")[0], briefs.split("## Refusals")[0]]) {

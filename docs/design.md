@@ -1468,14 +1468,20 @@ per-project install and the shared scripts are recorded under Architecture.
         select an unsigned `npm.ps1` and a bare `bash` may start WSL. The helper finds Git for
         Windows through `git var GIT_SHELL_PATH` and requires that installation's `bin/bash.exe`.
         Elsewhere it selects `bash`. The plan names the shell, each assignment carries it in
-        `next.shell`, and a resume finds it afresh. Each worker checks its standalone guard proof
-        against the owner's session and checkout, then verifies the shell and tools before work.
+        `next.shell`, and a resume finds it afresh. After proving the guard is on, each worker
+        verifies the shell and tools before work.
         Native Bash runs the checks directly. From Windows PowerShell the worker leaves the
         tool's shell override unset and calls Git Bash by its absolute path, one literal check
         at a time so hooks can inspect it and the caller gets its exit status.
       - **Give workers the startup instructions inline** (skills#322). Every assignment,
         including a delegation or replacement, carries the full Shell, Refusals and task
         briefs so the worker can start without a separate read of `briefs.md`.
+      - **Repeat the guard proof for each assignment** (skills#349), even when continuing
+        with the same worker. Only the standalone probe's D7 denial matching the owner's
+        session, permission mode and guarded checkout satisfies the guard check. Otherwise
+        the worker stops. A match leaves refusal history unchanged and grants no access.
+        Each approval request describes only the operation at hand. A prover requests a
+        read-only comparison of commits separately from creating a scratch worktree.
       - **Check access separately from the shell** (skills#314). Before planning and on resume,
         the coordinator checks how it and its workers can run Git diagnostics. Even `git status`
         can read the user's global ignore file. Use the host on the first attempt only where
