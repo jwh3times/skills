@@ -192,8 +192,8 @@ To revise a saved record, copy its `brief` and `perspectives` into a fresh draft
 ### Choosing a panel and reviewing calls
 
 Use the same `helper` and target repository as above. See [Panel](../GLOSSARY.md#panel) for
-the terms. These commands plan calls only. They can run local CLI help and sign-in status
-checks, but never send the brief to a provider or launch a model. Discovery reports installed
+the terms. These commands plan calls only. They can check local CLI help, version and sign-in
+status, but never send the brief to a provider or launch a model. Discovery reports installed
 commands (`codex`, `claude`, `agy`), authentication when known and any model or effort choices
 listed in help. Keep raw CLI output private. Even a listed model and effort can have unknown
 support together. Only the quick proposal stage with two Codex sessions can become runnable.
@@ -231,7 +231,8 @@ Sharing permission applies only to this run. A saved preset's `trustedCalls` sta
 and cannot be overridden in the request. Ask for execution confirmation whenever
 `executionConfirmation` is true. Only an unchanged saved preset whose maximum call count fits
 both the trusted limit and the ceiling of 20 can skip that question. Trust never grants
-sharing permission. Stop at the plan unless the user wants a quick run.
+sharing permission. Unless the user wants a quick run, remove temporary inputs and stop at
+the plan.
 
 ### Running a quick panel
 
@@ -252,8 +253,10 @@ more context, prepare and confirm a new brief.
    CLI or environment changes. This smoke test relies on a trusted installation honoring
    its flags. It cannot certify a modified CLI or managed configuration. If isolation
    is uncertain or unavailable, stop. Never fall back to a normal interactive session.
-2. Prepare a private request file. Replace the models and efforts as agreed. For example,
-   after the user grants both permissions, two sessions at the CLI default model can use
+2. Prepare a private request file. Replace the models and efforts as agreed. Choose a
+   specific effort for each session. The `highest` placeholder keeps the plan from running.
+   For example, after the user grants both permissions, two sessions at the CLI default
+   model can use
 
    ```json
    {
