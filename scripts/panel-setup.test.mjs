@@ -172,7 +172,7 @@ test("quick runs concurrent Codex sessions with independent perspectives on the 
 });
 
 test("quick blocks unverified isolation, unapproved sharing and changed selections before dispatch", (t) => {
-  const { plan, request, ok, run, runId, file, calls } = quick(t);
+  const { plan, request, ok, run, runId, file, calls, env, dir } = quick(t);
   function blocked(approval) {
     const result = run("quick", runId, approval, file);
     assert.equal(result.status, 1);
@@ -187,6 +187,13 @@ test("quick blocks unverified isolation, unapproved sharing and changed selectio
   request.participants[0].model = "different";
   plan(request);
   blocked(approval);
+  env.CODEX_HOME = join(dir, "another-profile");
+  assert.equal(plan(request).runnable, false);
+  const path = join(dir, ".git", "panel", "runs", runId, "brief.json");
+  const record = JSON.parse(readFileSync(path, "utf8"));
+  record.brief.source = "unconfirmed edit";
+  writeFileSync(path, JSON.stringify(record));
+  assert.match(run("preflight", runId, file).stderr, /Confirm the current brief/);
   assert.equal(calls().filter((s) => s.startsWith("codex exec ")).length, 1);
 });
 
@@ -208,6 +215,7 @@ for (const [behavior, failure] of [
     assert.equal(result.stage, "paused");
     assert.equal(result.results[0].proposal, "first draft");
     assert.equal(result.results[1].failure, failure);
+    if (behavior === "malformed" || behavior === "empty") assert.equal(result.results[1].usage.input_tokens, 42);
     assert.deepEqual(read(join("panel", "runs", runId, "quick", "proposals.json")), result);
     assert.match(run("finish", runId, file).stderr, /two usable proposals/);
   });

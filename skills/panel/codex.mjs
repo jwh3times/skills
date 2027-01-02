@@ -24,7 +24,7 @@ function installation() {
   const path = locate("codex");
   const version = path && probe(path, "--version");
   if (version?.status !== 0 || !/^codex-cli [\d.]+$/.test(version.stdout.trim())) return;
-  const fingerprint = createHash("sha256").update(JSON.stringify([path, flags, version.stdout]))
+  const fingerprint = createHash("sha256").update(JSON.stringify([path, flags, version.stdout, environment()]))
     .update(readFileSync(path)).digest("hex");
   return { path, fingerprint };
 }
@@ -60,15 +60,19 @@ function decode(stdout) {
   return { text, usage };
 }
 
-function invoke(path, args, cwd, input) {
+function environment() {
   const env = {};
   for (const key of ["PATH", "SystemRoot", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
     "CODEX_HOME", "TEMP", "TMP", "TMPDIR"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  return env;
+}
+
+function invoke(path, args, cwd, input) {
   return new Promise((resolve) => {
     const command = launch(path, [...flags, ...args, "-"], {
-      cwd, env, windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
+      cwd, env: environment(), windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
     });
     const child = execFile(...command, (error, stdout) => {
       resolve(error ? { failure: error.killed ? "interrupted" : "provider" } : { stdout });
@@ -108,11 +112,20 @@ export async function execute({ id, model, effort, provider, perspective }, pack
     id, requested: { provider, model, effort }, observed: { model: "unknown", effort: "unknown" },
     usage: "unknown",
   };
-  let cwd;
   try {
     const cli = installation();
     if (!cli || cli.fingerprint !== fingerprint) return { ...result, failure: "unavailable" };
-    cwd = mkdtempSync(join(tmpdir(), "panel-"));
+    const cwd = mkdtempSync(join(tmpdir(), "panel-"));
+    try {
+      return await propose(cli, cwd);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+    }
+  } catch {
+    return { ...result, failure: "workspace" };
+  }
+
+  async function propose(cli, cwd) {
     const args = model === "default" ? [] : ["--model", model];
     const { stdout, failure } = await invoke(cli.path, [...args, "--effort", effort], cwd, {
       instruction: 'Using only this packet, return JSON {"proposal":"standalone revision in the requested form"}.' +
@@ -121,13 +134,14 @@ export async function execute({ id, model, effort, provider, perspective }, pack
     });
     if (failure) return { ...result, failure };
     if (readdirSync(cwd).length) return { ...result, failure: "isolation" };
-    const { text, usage } = decode(stdout);
-    const { proposal } = JSON.parse(text);
-    if (typeof proposal !== "string" || !proposal.trim()) throw new Error();
-    return { ...result, proposal, usage };
-  } catch {
-    return { ...result, failure: "invalid response" };
-  } finally {
-    if (cwd) rmSync(cwd, { recursive: true, force: true });
+    try {
+      const { text, usage } = decode(stdout);
+      result.usage = usage;
+      const { proposal } = JSON.parse(text);
+      if (typeof proposal !== "string" || !proposal.trim()) throw new Error();
+      return { ...result, proposal };
+    } catch {
+      return { ...result, failure: "invalid response" };
+    }
   }
 }

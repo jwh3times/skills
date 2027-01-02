@@ -20,6 +20,10 @@ function hasText(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function briefVersion({ inputRevision, brief, perspectives }) {
+  return createHash("sha256").update(JSON.stringify({ inputRevision, brief, perspectives })).digest("hex");
+}
+
 function preview(file) {
   const { brief, perspectives = [], ...extra } = JSON.parse(readFileSync(file, "utf8")) ?? {};
   const missing = fields.filter((field) => !hasText(brief?.[field]));
@@ -31,8 +35,7 @@ function preview(file) {
     throw new Error("Expected perspectives to be an array of nonempty strings.");
   }
   const input = { inputRevision: revParse("HEAD"), brief, perspectives };
-  const version = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-  return { ...input, version };
+  return { ...input, version: briefVersion(input) };
 }
 
 function runsDirectory() {
@@ -94,9 +97,7 @@ function main([command, ...args]) {
     const [runId, value, file] = args;
     if (!/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid run ID");
     const record = JSON.parse(readFileSync(join(runsDirectory(), runId, "brief.json"), "utf8"));
-    const { inputRevision, brief, perspectives } = record;
-    const version = createHash("sha256").update(JSON.stringify({ inputRevision, brief, perspectives })).digest("hex");
-    if (record.version !== version || record.runId !== runId || record.inputRevision !== revParse("HEAD")) {
+    if (record.version !== briefVersion(record) || record.runId !== runId || record.inputRevision !== revParse("HEAD")) {
       throw new Error("Confirm the current brief first.");
     }
     if (command === "finish") return finish(record, value);
