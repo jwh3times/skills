@@ -105,7 +105,10 @@ function quick(t, behavior = "") {
       answer = JSON.stringify({ proposal: id + " draft" });
       if (id === "second") {
         if (${JSON.stringify(behavior)} === "crash") {
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);
+          const end = Date.now() + 60000;
+          while (!fs.existsSync(log("release")) && Date.now() < end) {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+          }
           process.exit(2);
         }
         if (${JSON.stringify(behavior)} === "slow" && !fs.existsSync(log("recover"))) {
@@ -186,7 +189,7 @@ test("linked worktrees cancel and resume one writer with approved dependencies",
   ok("isolation");
   const active = spawn(process.execPath, [cli, "quick", runId, plan(request).approval, file], { cwd: dir, env });
   const done = once(active, "close");
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 1200 && active.exitCode === null; i++) {
     if (existsSync(join(dir, ".git", "pid")) && existsSync(join(dir, ".git", state)) &&
         read(state).results[0]?.proposal) break;
     await delay(50);
@@ -238,12 +241,14 @@ test("dead writer leaves one durable proposal alongside an interrupted save", as
   ok("isolation");
   const active = spawn(process.execPath, [cli, "quick", runId, plan(request).approval, file], { cwd: dir, env });
   const done = once(active, "close");
-  for (let i = 0; i < 100 && active.exitCode === null; i++) {
+  for (let i = 0; i < 1200 && active.exitCode === null; i++) {
     if (existsSync(join(dir, ".git", state)) && read(state).results[0]?.proposal) break;
     await delay(50);
   }
   active.kill("SIGKILL");
   await done;
+  writeFileSync(join(dir, ".git", "release"), "");
+  assert.ok(read(state).results[0]?.proposal);
   writeFileSync(join(dir, ".git", state + "." + crypto.randomUUID()), "{");
   const preview = ok("resume", runId, file);
   assert.deepEqual(preview.repeat, ["p2"]);
