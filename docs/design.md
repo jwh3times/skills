@@ -189,6 +189,50 @@ To revise a saved record, copy its `brief` and `perspectives` into a fresh draft
    Only the renamed `brief.json` is complete. Neither command launches a provider or advances
    the workflow.
 
+### Choosing a panel and reviewing calls
+
+Use the same `helper` and target repository as above. See [Panel](../GLOSSARY.md#panel) for
+the terms. These commands plan calls only. They can run local CLI help and sign-in status
+checks, but never send the brief to a provider or launch a model. Discovery reports installed
+commands (`codex`, `claude`, `agy`), authentication when known and any model or effort choices
+listed in help. Keep raw CLI output private. Even a listed model and effort can have unknown
+support together. All dispatch adapters are unavailable and every stage has `runnable: false`.
+
+1. Run `node "$helper" setup` to review saved presets or see proposals for this machine.
+   Quick uses two participants for proposals followed by synthesis. Balanced and thorough
+   use three to five and include cross-review and final review. Only thorough allows rebuttal.
+   Show the user each selection, its support status, the synthesizer, weights and call limit.
+2. To revise the proposal, copy just the `presets` object into a private JSON file outside the
+   checkout and run `node "$helper" setup "$settings"`. Review all three presets again.
+   Only after approval run `node "$helper" save "$version" "$settings"` with the version from
+   that setup. Omit the file from both commands to accept the original proposal. Save checks
+   the version and rejects invalid settings and explicitly unsupported selections before
+   replacing `~/.config/panel/presets.json`. Repeat setup after any change.
+3. Run `node "$helper" preflight "$runId"` with the confirmed brief's ID. If HEAD changed,
+   preview and confirm the brief again. Preflight defaults to balanced. To choose a mode or
+   override `participants`, `synthesizer`, `weights` or `rebuttal` for this run alone, use
+   `node "$helper" preflight "$runId" "$request"` with a private JSON file. For example,
+   start with `{"mode":"quick"}`. Check support and show the stages, recipients and maximum
+   calls, including a possible correction and one retry per call.
+
+Ask separately who may receive the brief and who may receive other participants' work.
+Use `missingSharing` to identify outstanding permissions. Record only explicit grants in
+the request and repeat preflight. For example, if the user approves sending the brief to
+Codex and Claude and their proposals to the invoking agent for synthesis, the request is
+
+```json
+{
+  "mode": "quick",
+  "share": { "brief": ["codex", "claude"], "peers": ["invoker"] }
+}
+```
+
+Sharing permission applies only to this run. A saved preset's `trustedCalls` starts at zero
+and cannot be overridden in the request. Ask for execution confirmation whenever
+`executionConfirmation` is true. Only an unchanged saved preset whose maximum call count fits
+both the trusted limit and the ceiling of 20 can skip that question. Trust never grants
+sharing permission. Remove temporary files after review and stop at the plan.
+
 ## Settings catalog
 
 Values come from reading every copy on 2026-10-26. Abbreviations: AR apexracers, CA causet, CH

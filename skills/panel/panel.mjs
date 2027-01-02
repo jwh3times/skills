@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setup, save, preflight } from "./presets.mjs";
 
 function revParse(...args) {
   // A separate Git directory may end in whitespace. Remove only Git's line terminator.
@@ -33,10 +34,14 @@ function preview(file) {
   return { ...input, version };
 }
 
+function runsDirectory() {
+  return join(revParse("--path-format=absolute", "--git-common-dir"), "panel", "runs");
+}
+
 function confirm(file, version) {
   const reviewed = preview(file);
   if (reviewed.version !== version) throw new Error("Inputs changed. Run preview again.");
-  const runs = join(revParse("--path-format=absolute", "--git-common-dir"), "panel", "runs");
+  const runs = runsDirectory();
   mkdirSync(runs, { recursive: true, mode: 0o700 });
   const record = { ...reviewed, runId: randomUUID() };
   const dir = join(runs, record.runId);
@@ -48,9 +53,20 @@ function confirm(file, version) {
 }
 
 function main([command, ...args]) {
+  if (command === "setup" && args.length <= 1) return setup(...args);
+  if (command === "save" && [1, 2].includes(args.length)) return save(...args);
+  if (command === "preflight" && [1, 2].includes(args.length)) {
+    const [runId, file] = args;
+    if (!/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid run ID");
+    const record = JSON.parse(readFileSync(join(runsDirectory(), runId, "brief.json"), "utf8"));
+    if (record.runId !== runId || record.inputRevision !== revParse("HEAD")) {
+      throw new Error("Confirm the current brief first.");
+    }
+    return preflight(record, file);
+  }
   if (command === "preview" && args.length === 1) return preview(args[0]);
   if (command === "confirm" && args.length === 2) return confirm(args[1], args[0]);
-  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE");
+  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE]");
 }
 
 try {
