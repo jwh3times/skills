@@ -1,0 +1,175 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { discover, providers } from "./discovery.mjs";
+
+const config = join(homedir(), ".config", "panel", "presets.json");
+const weights = { alignment: 25, feasibility: 20, simplicity: 15, completeness: 15,
+  risks: 10, originality: 10, clarity: 5 };
+const modes = ["quick", "balanced", "thorough"];
+const levels = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+function highest({ efforts }) {
+  return levels.findLast((level) => efforts.includes(level)) ?? "highest";
+}
+
+function propose(inventory) {
+  const eligible = providers.filter((p) => inventory[p].installed && inventory[p].auth !== "unauthenticated");
+  const pool = eligible.length ? eligible : providers;
+  return Object.fromEntries(modes.map((mode) => {
+    const participants = Array.from({ length: mode === "quick" ? 2 : 3 }, (_, i) => {
+      const provider = pool[i % pool.length];
+      const effort = mode === "thorough" ? highest(inventory[provider]) : mode === "quick" ? "medium" : "high";
+      return { provider, model: "default", effort };
+    });
+    return [mode, { participants, weights, synthesizer: "invoker", rebuttal: false, trustedCalls: 0 }];
+  }));
+}
+
+function read(file) {
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function requireValid(valid) {
+  if (!valid) throw new Error("Invalid panel settings or request");
+}
+
+function fields(value, allowed, exact = false) {
+  requireValid(value && typeof value === "object" && !Array.isArray(value));
+  const keys = Object.keys(value);
+  requireValid(keys.every((key) => allowed.includes(key)) && (!exact || keys.length === allowed.length));
+}
+
+const options = ["participants", "weights", "synthesizer", "rebuttal"];
+
+function validate(mode, preset, complete = true) {
+  fields(preset, complete ? [...options, "trustedCalls"] : options, complete);
+  if (complete) requireValid(Number.isSafeInteger(preset.trustedCalls) && preset.trustedCalls >= 0);
+  if ("participants" in preset) {
+    const list = preset.participants;
+    requireValid(Array.isArray(list) && list.length >= (mode === "quick" ? 2 : 3) &&
+      list.length <= (mode === "quick" ? 2 : 5));
+    list.forEach(validateSelection);
+  }
+  if ("synthesizer" in preset && preset.synthesizer !== "invoker") validateSelection(preset.synthesizer);
+  if ("rebuttal" in preset) {
+    requireValid(typeof preset.rebuttal === "boolean" && (!preset.rebuttal || mode === "thorough"));
+  }
+  if ("weights" in preset) {
+    fields(preset.weights, Object.keys(weights), true);
+    const values = Object.values(preset.weights);
+    const total = values.reduce((sum, value) => sum + value, 0);
+    requireValid(values.every((n) => Number.isFinite(n) && n >= 0) && Number.isFinite(total) && total > 0);
+  }
+}
+
+function validateSelection(selection) {
+  fields(selection, ["provider", "model", "effort"], true);
+  requireValid(providers.includes(selection.provider) && typeof selection.model === "string" &&
+    /^[a-zA-Z0-9][\w./:-]*$/.test(selection.model) && [...levels, "highest"].includes(selection.effort));
+}
+
+function support({ provider, model, effort }, inventory) {
+  const { installed, auth, models, efforts } = inventory[provider];
+  if (!installed || auth === "unauthenticated") return "unavailable";
+  if (model !== "default" && models !== "unknown" && !models.includes(model)) return "unsupported model";
+  if (effort !== "highest" && efforts !== "unknown" && !efforts.includes(effort)) return "unsupported effort";
+  // Lists alone do not establish that this pair works together.
+  return "unknown";
+}
+
+export function setup(file) {
+  const inventory = discover();
+  const source = file ?? (existsSync(config) ? config : undefined);
+  const presets = source ? read(source) : propose(inventory);
+  fields(presets, modes, true);
+  const statuses = {};
+  for (const mode of modes) {
+    validate(mode, presets[mode]);
+    const { participants, synthesizer } = presets[mode];
+    statuses[mode] = participants.map((p) => support(p, inventory));
+    if (synthesizer !== "invoker") statuses[mode].push(support(synthesizer, inventory));
+  }
+  const version = createHash("sha256").update(JSON.stringify(presets)).digest("hex");
+  return { providers: inventory, presets, version, saved: source === config, support: statuses };
+}
+
+export function save(version, file) {
+  const reviewed = setup(file);
+  if (reviewed.version !== version) throw new Error("Settings changed. Repeat setup.");
+  if (Object.values(reviewed.support).flat().some((s) => s.startsWith("unsupported"))) {
+    throw new Error("Unsupported selection. Repeat setup.");
+  }
+  mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
+  const pending = config + "." + randomUUID();
+  writeFileSync(pending, JSON.stringify(reviewed.presets, null, 2), { flag: "wx", mode: 0o600 });
+  renameSync(pending, config);
+  return { version };
+}
+
+function schedule(mode, { participants, synthesizer, rebuttal }) {
+  const authors = participants.map((_, i) => "p" + (i + 1));
+  const synthesis = synthesizer === "invoker" ? ["invoker"] : ["synthesizer"];
+  const stages = [];
+  function add(stage, recipients, ...peerContext) {
+    stages.push({ stage, recipients, peerContext, runnable: false });
+  }
+  add("proposals", authors);
+  const material = ["proposals"];
+  if (mode !== "quick") {
+    add("cross-review", authors, "other proposals");
+    material.push("critiques");
+    if (rebuttal) {
+      add("rebuttal", authors, "critiques of own proposal");
+      material.push("rebuttals");
+    }
+  }
+  add("synthesis", synthesis, ...material);
+  const planned = stages.reduce((sum, stage) => sum + stage.recipients.length, 0);
+  const correction = Number(mode !== "quick");
+  if (correction) {
+    add("final-review", authors, "proposals", "synthesis");
+    add("correction", synthesis, ...material, "synthesis", "final reviews");
+  }
+  const baseline = planned + (correction ? authors.length : 0);
+  const retries = baseline + correction;
+  return { stages, calls: { planned: baseline, correction, retries, maximum: retries * 2 } };
+}
+
+export function preflight(record, file) {
+  const request = file ? read(file) : {};
+  fields(request, ["mode", "share", ...options]);
+  const { mode = "balanced", share = {}, ...overrides } = request;
+  requireValid(modes.includes(mode));
+  fields(share, ["brief", "peers"]);
+  for (const list of Object.values(share)) {
+    requireValid(Array.isArray(list) && list.every((p) => [...providers, "invoker"].includes(p)));
+  }
+  validate(mode, overrides, false);
+  const { presets, saved, providers: inventory } = setup();
+  const preset = { ...presets[mode], ...overrides };
+  const { participants, synthesizer, weights, trustedCalls } = preset;
+  requireValid(record.perspectives.length <= participants.length);
+  const statuses = Object.fromEntries(participants.map((p, i) => ["p" + (i + 1), support(p, inventory)]));
+  if (synthesizer !== "invoker") statuses.synthesizer = support(synthesizer, inventory);
+  const { stages, calls } = schedule(mode, preset);
+  const authors = participants.map((p) => p.provider);
+  const writer = synthesizer === "invoker" ? "invoker" : synthesizer.provider;
+  const brief = [...new Set(writer === "invoker" ? authors : [...authors, writer])];
+  const peers = mode === "quick" ? [writer] : [...new Set([...authors, writer])];
+  const missingSharing = {
+    brief: brief.filter((p) => !share.brief?.includes(p)),
+    peers: peers.filter((p) => !share.peers?.includes(p)),
+  };
+  const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
+  return {
+    runId: record.runId, version: record.version, mode, providers: inventory,
+    participants: participants.map((p, i) => ({ ...p, id: "p" + (i + 1), perspective: record.perspectives[i] })),
+    synthesizer, weights: Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, value / total])),
+    stages, calls, support: statuses, recipients: { brief, peers }, missingSharing,
+    sharingApproved: !missingSharing.brief.length && !missingSharing.peers.length,
+    executionConfirmation: !saved || Object.keys(overrides).length > 0 || calls.maximum > Math.min(trustedCalls, 20),
+    runnable: false,
+  };
+}
