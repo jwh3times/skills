@@ -71,6 +71,25 @@ function choices(help, option) {
   return list ? list[1].replace(/["' ]/g, "").split(",") : "unknown";
 }
 
+export const agyFlags = ["--input-format", "stream-json", "--output-format", "stream-json", "--no-server",
+  "--disable-slash-commands", "--settings", "policy.json", "--agent", "panel-packet"];
+
+function agyCapabilities(path, help) {
+  const lines = help.split(/\r?\n/).map((line) => line.trim());
+  const option = (name) => lines.find((line) => line.startsWith(name + " "));
+  const format = (name) => /\bstream-json\b/.test(option(name)) ? "stream-json" : "unknown";
+  const input = format("--input-format");
+  const output = format("--output-format");
+  const efforts = option("--effort")?.match(/\(([a-z]+(?:\|[a-z]+)+)\)/)?.[1].split("|") ?? "unknown";
+  const list = option("models") && probe(path, "models");
+  const ids = list?.status === 0 ? list.stdout.split(/\r?\n/)
+    .map((line) => line.match(/^([a-z0-9][\w.-]*)\t\S/i)?.[1]).filter(Boolean) : [];
+  const models = ids.length ? ids : choices(help, "--model");
+  const packet = input === "stream-json" && output === "stream-json" &&
+    ["--model", ...agyFlags.filter((flag) => flag.startsWith("--"))].every(option);
+  return { input, output, models, efforts, packet };
+}
+
 export function discover() {
   return Object.fromEntries(providers.map((provider) => {
     const path = locate(commands[provider]);
@@ -80,6 +99,7 @@ export function discover() {
       installed: Boolean(path), adapter: "unavailable",
       auth: help ? authentication(provider, path) : "unknown",
       models: choices(help, "--model"), efforts: choices(help, "--effort"),
+      ...(provider === "antigravity" && agyCapabilities(path, help)),
     }];
   }));
 }

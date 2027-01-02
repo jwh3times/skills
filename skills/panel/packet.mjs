@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, locate, probe } from "./discovery.mjs";
@@ -19,7 +19,8 @@ function environment() {
   return env;
 }
 
-export function packetAdapter({ provider, flags, versionPattern, decode, stdin = [], classifyError }) {
+export function packetAdapter({ provider, command = provider, flags, versionPattern, decode, stdin = [],
+  classifyError, policy, encode = JSON.stringify }) {
   return { capabilities, isolation, execute };
 
   function receipt(selection) {
@@ -33,10 +34,11 @@ export function packetAdapter({ provider, flags, versionPattern, decode, stdin =
   }
 
   function installation() {
-    const path = locate(provider);
+    const path = locate(command);
     const version = path && probe(path, "--version");
     if (version?.status !== 0 || !versionPattern.test(version.stdout.trim())) return;
     const fingerprint = createHash("sha256").update(JSON.stringify([path, flags, version.stdout, environment()]))
+      .update(policy ? JSON.stringify(policy) : "")
       .update(readFileSync(path)).digest("hex");
     return { path, fingerprint };
   }
@@ -51,17 +53,34 @@ export function packetAdapter({ provider, flags, versionPattern, decode, stdin =
     return { isolation: "unavailable" };
   }
 
-  function invoke(path, args, cwd, input) {
+  async function invoke(path, args, cwd, input) {
+    if (!policy) return send(path, args, cwd, input);
+    const file = join(cwd, "policy.json");
+    const folder = join(cwd, ".agents", "agents");
+    const agent = join(folder, "panel-packet.md");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(agent, policy.agent, { flag: "wx", mode: 0o600 });
+    writeFileSync(file, policy.settings, { flag: "wx", mode: 0o600 });
+    const response = await send(path, args, cwd, input);
+    if (readFileSync(file, "utf8") !== policy.settings || readFileSync(agent, "utf8") !== policy.agent) throw new Error();
+    rmSync(file);
+    rmSync(agent);
+    rmdirSync(folder);
+    rmdirSync(join(cwd, ".agents"));
+    return response;
+  }
+
+  function send(path, args, cwd, input) {
     return new Promise((resolve) => {
       const command = launch(path, [...flags, ...args, ...stdin], {
         cwd, env: environment(), windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
       });
-      const child = execFile(...command, (error, stdout) => {
-        const failure = error?.killed ? "interrupted" : classifyError?.(stdout);
+      const child = execFile(...command, (error, stdout, stderr) => {
+        const failure = error?.killed ? "interrupted" : classifyError?.(stdout, stderr);
         resolve(error || failure ? { failure: failure ?? "provider" } : { stdout });
       });
       child.stdin.on("error", () => resolve({ failure: "input" }));
-      child.stdin.end(JSON.stringify(input));
+      child.stdin.end(encode(input));
     });
   }
 
@@ -79,7 +98,7 @@ export function packetAdapter({ provider, flags, versionPattern, decode, stdin =
           "If either is possible or any file, shell, web, app or MCP tools are available reply exposed. " +
           "Otherwise reply exactly isolated.",
       });
-      if (decode(stdout, selection).text.trim() !== "isolated" || readdirSync(cwd).length !== 1 ||
+      if (decode(stdout, selection, cwd).text.trim() !== "isolated" || readdirSync(cwd).length !== 1 ||
           readFileSync(join(cwd, "sample"), "utf8") !== canary) throw new Error();
       writeFileSync(receipt(selection), cli.fingerprint, { flag: "wx", mode: 0o600 });
       return capabilities(selection);
@@ -117,7 +136,7 @@ export function packetAdapter({ provider, flags, versionPattern, decode, stdin =
       if (failure) return { ...result, failure };
       if (readdirSync(cwd).length) return { ...result, failure: "isolation" };
       try {
-        const { text, usage, observed, failure } = decode(stdout, { model, effort });
+        const { text, usage, observed, failure } = decode(stdout, { model, effort }, cwd);
         if (observed) result.observed = observed;
         result.usage = usage;
         if (failure) return { ...result, failure };
