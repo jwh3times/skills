@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setup, save, preflight } from "./presets.mjs";
+import { execute, isolation } from "./codex.mjs";
 
 function revParse(...args) {
   // A separate Git directory may end in whitespace. Remove only Git's line terminator.
@@ -19,6 +20,10 @@ function hasText(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function briefVersion({ inputRevision, brief, perspectives }) {
+  return createHash("sha256").update(JSON.stringify({ inputRevision, brief, perspectives })).digest("hex");
+}
+
 function preview(file) {
   const { brief, perspectives = [], ...extra } = JSON.parse(readFileSync(file, "utf8")) ?? {};
   const missing = fields.filter((field) => !hasText(brief?.[field]));
@@ -30,8 +35,7 @@ function preview(file) {
     throw new Error("Expected perspectives to be an array of nonempty strings.");
   }
   const input = { inputRevision: revParse("HEAD"), brief, perspectives };
-  const version = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-  return { ...input, version };
+  return { ...input, version: briefVersion(input) };
 }
 
 function runsDirectory() {
@@ -52,25 +56,61 @@ function confirm(file, version) {
   return record;
 }
 
+function finish(record, file) {
+  const dir = join(runsDirectory(), record.runId, "quick");
+  const { stage, plan, results } = JSON.parse(readFileSync(join(dir, "proposals.json"), "utf8"));
+  if (stage !== "synthesis" || plan.version !== record.version || plan.runId !== record.runId ||
+      results.length !== 2 || !results.every((r, i) => r.id === "p" + (i + 1) && hasText(r.proposal))) {
+    throw new Error("Need two usable proposals");
+  }
+  const revision = JSON.parse(readFileSync(file, "utf8"));
+  const { artifact, summary, decisions, openQuestions } = revision;
+  if (![artifact, summary, openQuestions].every(hasText) || !Array.isArray(decisions) || !decisions.length ||
+      !decisions.every((d) => hasText(d?.choice) && hasText(d.evidence) && Array.isArray(d.participants) &&
+        d.participants.length && d.participants.every((id) => ["p1", "p2", "invoker"].includes(id)))) {
+    throw new Error("Need a standalone artifact, summary, attributable decisions with evidence and open questions");
+  }
+  const final = { runId: record.runId, version: record.version, judge: "invoker", revision };
+  writeFileSync(join(dir, "synthesis.json"), JSON.stringify(final, null, 2), { flag: "wx", mode: 0o600 });
+  return final;
+}
+
+async function quick(record, plan, approval) {
+  if (!plan.runnable || plan.approval !== approval) throw new Error("Unavailable or changed. Repeat preflight.");
+  const dir = join(runsDirectory(), record.runId, "quick");
+  mkdirSync(dir, { mode: 0o700 });
+  const { inputRevision, brief } = record;
+  const results = await Promise.all(plan.participants.map((participant) =>
+    execute(participant, { inputRevision, brief }, plan.adapter.fingerprint)));
+  const stage = results.every((r) => r.proposal) ? "synthesis" : "paused";
+  const result = { plan, stage, results };
+  writeFileSync(join(dir, "proposals.json"), JSON.stringify(result, null, 2), { flag: "wx", mode: 0o600 });
+  return result;
+}
+
 function main([command, ...args]) {
+  if (command === "isolation" && !args.length) return isolation();
   if (command === "setup" && args.length <= 1) return setup(...args);
   if (command === "save" && [1, 2].includes(args.length)) return save(...args);
-  if (command === "preflight" && [1, 2].includes(args.length)) {
-    const [runId, file] = args;
+  if ((command === "finish" && args.length === 2) || (command === "preflight" && [1, 2].includes(args.length)) ||
+      (command === "quick" && args.length === 3)) {
+    const [runId, value, file] = args;
     if (!/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid run ID");
     const record = JSON.parse(readFileSync(join(runsDirectory(), runId, "brief.json"), "utf8"));
-    if (record.runId !== runId || record.inputRevision !== revParse("HEAD")) {
+    if (record.version !== briefVersion(record) || record.runId !== runId || record.inputRevision !== revParse("HEAD")) {
       throw new Error("Confirm the current brief first.");
     }
-    return preflight(record, file);
+    if (command === "finish") return finish(record, value);
+    if (command === "quick") return quick(record, preflight(record, file), value);
+    return preflight(record, value);
   }
   if (command === "preview" && args.length === 1) return preview(args[0]);
   if (command === "confirm" && args.length === 2) return confirm(args[1], args[0]);
-  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE]");
+  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation | quick RUN APPROVAL FILE | finish RUN FILE");
 }
 
 try {
-  console.log(JSON.stringify(main(process.argv.slice(2)), null, 2));
+  console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
 } catch (error) {
   console.error(error instanceof SyntaxError ? "Invalid JSON" : error.message);
   process.exitCode = 1;
