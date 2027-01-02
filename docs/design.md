@@ -256,10 +256,11 @@ more context, prepare and confirm a new brief.
    - For Antigravity, select an ID from `setup` or `default` and a listed effort. Run
      `node "$helper" isolation antigravity "$model" "$effort"` for each pair. Setup checks
      `agy --help` and, where advertised, `agy models`. Authentication can remain unknown.
-     The live check sends one streamed turn in a fresh folder with a separate server,
-     slash commands disabled and strict session settings denying file, command, URL and
-     MCP actions. It checks the reported folder and permission mode, rejects listed tools and tool events
-     and verifies the sample. Planning mode alone provides no access. Use a trusted profile
+     The live check sends one streamed turn in a fresh folder. It uses the embedded
+     language server (`--no-server`), disables slash commands and denies file, command,
+     URL and MCP actions through strict session settings. It checks the reported folder
+     and permission mode, requires an empty tool list, rejects tool events and verifies
+     the sample. Planning mode alone cannot establish isolation. Use a trusted profile
      free of global hooks and unrelated context. The CLI may retain conversation history.
 
    The check expects no relevant tools, file changes or unexpected events. It saves an
