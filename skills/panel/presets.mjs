@@ -5,8 +5,9 @@ import { dirname, join } from "node:path";
 import { discover, providers } from "./discovery.mjs";
 import { codex } from "./codex.mjs";
 import { claude } from "./claude.mjs";
+import { antigravity } from "./antigravity.mjs";
 
-export const adapters = { codex, claude };
+export const adapters = { codex, claude, antigravity };
 
 const config = join(homedir(), ".config", "panel", "presets.json");
 const weights = { alignment: 25, feasibility: 20, simplicity: 15, completeness: 15,
@@ -80,7 +81,8 @@ function validate(mode, preset, complete = true) {
 function validateSelection(selection) {
   fields(selection, ["provider", "model", "effort"], true);
   requireValid(providers.includes(selection.provider) && typeof selection.model === "string" &&
-    /^[a-zA-Z0-9][\w./:-]*$/.test(selection.model) && [...levels, "highest"].includes(selection.effort));
+    /^[a-zA-Z0-9][\w./:-]*$/.test(selection.model) && ([...levels, "highest"].includes(selection.effort) ||
+      (selection.provider === "antigravity" && selection.effort === "none")));
 }
 
 function support({ provider, model, effort }, inventory) {
@@ -92,13 +94,20 @@ function support({ provider, model, effort }, inventory) {
   return "unknown";
 }
 
-export function checkClaude(model, effort) {
-  const selection = { provider: "claude", model, effort };
+function eligible(selection, inventory) {
+  const info = inventory[selection.provider];
+  if (selection.provider !== "antigravity") return info.auth === "authenticated";
+  return info.packet && Array.isArray(info.efforts) && info.efforts.includes(selection.effort) &&
+    (selection.model === "default" || (Array.isArray(info.models) && info.models.includes(selection.model)));
+}
+
+export function checkPair(provider, model, effort) {
+  const selection = { provider, model, effort };
   validateSelection(selection);
   const inventory = discover();
-  requireValid(inventory.claude.auth === "authenticated" && effort !== "highest" &&
+  requireValid(eligible(selection, inventory) && effort !== "highest" &&
     support(selection, inventory) === "unknown");
-  return claude.isolation(selection);
+  return adapters[provider].isolation(selection);
 }
 
 export function participantId(index) {
@@ -109,7 +118,7 @@ function resolveAdapters(inventory, participants) {
   const capabilities = {};
   for (const [i, p] of participants.entries()) {
     const info = inventory[p.provider];
-    if (info.auth !== "authenticated" || !adapters[p.provider]) continue;
+    if (!eligible(p, inventory) || !adapters[p.provider]) continue;
     const capability = adapters[p.provider].capabilities(p);
     capabilities[participantId(i)] = capability;
     if (capability.isolation === "packet") info.adapter = "packet";

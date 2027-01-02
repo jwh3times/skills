@@ -127,6 +127,138 @@ function quick(t, behavior = "") {
   return { ...setup, request, read };
 }
 
+const agyHelp = `--agent Agent for the current CLI session
+--input-format Input format for print mode (text, stream-json)
+--output-format Output format for print mode (text, json, stream-json)
+--model Model for the current CLI session
+--effort Reasoning effort (none|low|medium|high|xhigh|max)
+--settings Settings for this session only
+--disable-slash-commands Disable slash command and skill expansion
+--no-server Run with an embedded language server
+--mode Set the agent execution mode (accept-edits, auto, plan)
+  models List available models`;
+
+test("Antigravity discovers headless formats and selectable models without assuming authentication", (t) => {
+  const { install, ok, calls } = fixture(t);
+  install("agy", agyHelp, "", `
+    if (args === "models") {
+      console.log("Fetching available models...\\nflash-medium\\tFlash (Medium)");
+      process.exitCode = 0;
+    }`);
+  const { antigravity } = ok("setup").providers;
+  assert.deepEqual(antigravity.models, ["flash-medium"]);
+  assert.equal(antigravity.auth, "unknown");
+  assert.deepEqual(antigravity.efforts, ["none", "low", "medium", "high", "xhigh", "max"]);
+  assert.equal(antigravity.input, "stream-json");
+  assert.equal(antigravity.output, "stream-json");
+  assert.deepEqual(calls(), ["agy --help", "agy models"]);
+});
+
+function gravity(t, behavior = "", help = agyHelp) {
+  const setup = quick(t);
+  const { install, request } = setup;
+  request.share.brief.push("antigravity");
+  request.participants[1] = { provider: "antigravity", model: "flash-medium", effort: "medium" };
+  install("agy", help, "", `
+    if (args === "models") { console.log("flash-medium\\tFlash (Medium)"); process.exit(0); }
+    if (args === "--version") { console.log("1.6.7"); process.exit(0); }
+    const fs = require("node:fs");
+    const turn = JSON.parse(fs.readFileSync(0, "utf8"));
+    if (turn.event !== "user") process.exit(1);
+    const input = JSON.parse(turn.message.content);
+    const settings = JSON.parse(fs.readFileSync("policy.json"));
+    const mode = ${JSON.stringify(behavior)};
+    const emit = (event) => console.log(JSON.stringify(event));
+    emit({ event: "init", init: { permission_mode: "strict", cwd: process.cwd(),
+      tools: mode === "exposed" ? ["run_command"] : [],
+      model: input.brief && mode === "fallback" ? "other" : "flash-medium" } });
+    if (input.brief) {
+      fs.writeFileSync(require("node:path").join(__dirname, ".git", "second"),
+        JSON.stringify({ input, args, settings, files: fs.readdirSync(".").sort(), cwd: process.cwd(),
+          agent: fs.readFileSync(".agents/agents/panel-packet.md", "utf8") }));
+      if (mode === "auth") {
+        emit({ event: "error", error: { code: "UNAUTHENTICATED", message: "credential-canary" } });
+        process.exitCode = 1;
+        return;
+      }
+    }
+    if (mode === "tool") emit({ event: "step_update", step_update: { step_type: "run_command", state: "DONE" } });
+    if (mode === "write") fs.writeFileSync("sample", "changed");
+    const response = input.brief ? '{"proposal":"AGY draft"}' : "isolated";
+    emit({ event: "step_update", step_update: { step_type: "agent_response", state: "DONE" } });
+    emit({ event: "result", result: { status: input.brief && mode === "partial" ? "ERROR" : "SUCCESS",
+      response: input.brief && mode === "malformed" ? "{" : response, num_turns: 1,
+      usage: { input_tokens: 17, output_tokens: 2, cache_read_tokens: 1, extra: "credential-canary" } } });
+    process.exitCode = 0;
+  `);
+  return setup;
+}
+
+const smoke = ["isolation", "antigravity", "flash-medium", "medium"];
+
+test("Antigravity shares only an approved packet with verified settings in mixed quick", (t) => {
+  const { ok, plan, request, run, file, runId, calls, read } = gravity(t);
+  ok("isolation");
+  assert.equal(plan(request).runnable, false);
+  assert.equal(ok(...smoke).isolation, "packet");
+  const denied = plan({ ...request, share: { brief: ["codex"], peers: ["invoker"] } });
+  assert.equal(run("quick", runId, denied.approval, file).status, 1);
+  assert.equal(calls().filter((s) => s.includes("--input-format")).length, 1);
+  assert.equal(run(...smoke.slice(0, 2), "missing", "medium").status, 1);
+  assert.equal(run(...smoke.slice(0, 3), "minimal").status, 1);
+  request.participants[1].effort = "high";
+  assert.equal(plan(request).runnable, false);
+  request.participants[1].effort = "medium";
+  const approved = plan(request);
+  assert.equal(approved.providers.antigravity.adapter, "packet");
+  const { results, stage } = ok("quick", runId, approved.approval, file);
+  assert.equal(stage, "synthesis");
+  assert.deepEqual(results[1], {
+    id: "p2", requested: request.participants[1], observed: { model: "flash-medium", effort: "unknown" },
+    usage: { input_tokens: 17, output_tokens: 2, cached_input_tokens: 1 }, proposal: "AGY draft",
+  });
+  const second = read("second");
+  assert.deepEqual(second.input, { ...read("first").input, perspective: "Simplicity" });
+  assert.notEqual(second.cwd, read("first").cwd);
+  assert.deepEqual(second.files, [".agents", "policy.json"]);
+  assert.match(second.agent, /^tools: \[\]$/m);
+  assert.match(second.args, /--agent panel-packet/);
+  assert.equal(second.settings.toolPermission, "strict");
+  for (const action of ["read_file", "write_file", "command", "mcp", "read_url", "execute_url"]) {
+    assert.ok(second.settings.permissions.deny.includes(action + "(*)"));
+  }
+  for (const flag of ["--no-server", "--disable-slash-commands", "--settings policy.json", "--model flash-medium",
+    "--effort medium", "--input-format stream-json", "--output-format stream-json"]) {
+    assert.ok(second.args.includes(flag), flag);
+  }
+});
+
+test("Antigravity refuses planning alone, missing stream output and unsafe isolation", (t) => {
+  for (const option of ["--settings", "--output-format", "text, json, stream-json"]) {
+    const { run, calls, ok } = gravity(t, "", agyHelp.replace(option, "--missing"));
+    assert.equal(ok("setup").providers.antigravity.packet, false);
+    assert.equal(run(...smoke).status, 1);
+    assert.ok(!calls().some((s) => s.includes("--input-format")));
+  }
+  for (const behavior of ["tool", "write", "exposed"]) {
+    const { run } = gravity(t, behavior);
+    assert.match(run(...smoke).stderr, /isolation unavailable/);
+  }
+});
+
+test("Antigravity pauses on authentication, malformed, partial and substituted results", (t) => {
+  for (const [mode, failure] of [["auth", "authentication"], ["malformed", "invalid response"],
+    ["partial", "invalid response"], ["fallback", "settings mismatch"]]) {
+    const { ok, plan, request, runId, file } = gravity(t, mode);
+    ok("isolation");
+    ok(...smoke);
+    const result = ok("quick", runId, plan(request).approval, file);
+    assert.equal(result.stage, "paused");
+    assert.equal(result.results[0].proposal, "first draft");
+    assert.equal(result.results[1].failure, failure);
+  }
+});
+
 function mixed(t, behavior = "") {
   const setup = quick(t);
   const { install, request } = setup;

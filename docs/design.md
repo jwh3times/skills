@@ -196,8 +196,8 @@ the terms. These commands plan calls only. They can check local CLI help, versio
 status, but never send the brief to a provider or launch a model. Discovery reports installed
 commands (`codex`, `claude`, `agy`), authentication when known and any model or effort choices
 listed in help. Keep raw CLI output private. Even a listed model and effort can have unknown
-support together. Only quick proposals can run. Choose two sessions from Codex and Claude
-Code, in any combination, with the invoking agent as synthesizer.
+support together. Only quick proposals can run. Choose two sessions from Codex, Claude
+Code and Antigravity, in any combination, with the invoking agent as synthesizer.
 
 1. Run `node "$helper" setup` to review saved presets or see proposals for this machine.
    Quick uses two participants for proposals followed by synthesis. Balanced and thorough
@@ -238,11 +238,11 @@ the plan.
 ### Running a quick panel
 
 Use the authenticated CLI for each chosen provider on a trusted machine. Each participant
-runs in an independent top-level process (`codex exec` or `claude --print`) with its own
+runs in an independent top-level process (`codex exec`, `claude --print` or `agy`) with its own
 model and effort. Ordinary subagents and forked skills keep inheriting the invoking model.
 
-Both adapters offer **packet** access. A read-only shell alone could still inspect other files,
-so neither adapter permits repository browsing. Include the permitted excerpts from
+All three adapters offer **packet** access. A read-only shell alone could still inspect other
+files, so none permits repository browsing. Include the permitted excerpts from
 the confirmed revision in the brief itself. Check that the packet and perspectives contain
 no credentials, unrelated private material, earlier runs or peer work. If the task needs
 more context, prepare and confirm a new brief.
@@ -253,6 +253,14 @@ more context, prepare and confirm a new brief.
    - For Codex, run `node "$helper" isolation` once per installation.
    - For Claude Code, run `node "$helper" isolation claude "$model" "$effort"` for each
      distinct pair, for example `node "$helper" isolation claude sonnet medium`.
+   - For Antigravity, select an ID from `setup` or `default` and a listed effort. Run
+     `node "$helper" isolation antigravity "$model" "$effort"` for each pair. Setup checks
+     `agy --help` and, where advertised, `agy models`. Authentication can remain unknown.
+     The live check sends one streamed turn in a fresh folder with a separate server,
+     slash commands disabled and strict session settings denying file, command, URL and
+     MCP actions. It checks the reported folder and permission mode, rejects listed tools and tool events
+     and verifies the sample. Planning mode alone provides no access. Use a trusted profile
+     free of global hooks and unrelated context. The CLI may retain conversation history.
 
    The check expects no relevant tools, file changes or unexpected events. It saves an
    installation fingerprint under `~/.config/panel/` on success. Repeat after CLI or
@@ -277,7 +285,7 @@ more context, prepare and confirm a new brief.
    ```
 
 3. Repeat preflight and obtain the approvals above. Check `capabilities` by participant ID.
-   One verified Claude selection does not cover a different pair. Require `runnable: true`. Run
+   One verified Claude or Antigravity selection covers only that pair. Require `runnable: true`. Run
    `node "$helper" quick "$runId" "$approval" "$request"` with that plan's `approval`.
    It binds the plan to this confirmed run. There are two proposal calls, followed by
    synthesis in the invoking session. The estimate reserves room for retries. This
@@ -305,8 +313,9 @@ Provider adapters expose `capabilities(selection)` with a verified isolation mod
 fingerprint, or report unavailable. `execute(selection, packet, fingerprint)` receives one
 stable participant ID, requested settings and optional perspective with the common brief
 and revision. It returns the ID, requested and observed settings, usage and either a proposal
-or a normalized failure. Keep unverifiable values `unknown`. Both adapters use temporary,
-empty working directories, disabled tools and a packet on standard input. They accept
+or a normalized failure. Keep unverifiable values `unknown`. All three adapters use temporary
+working directories, disabled tools and a packet on standard input. Only Antigravity adds
+files for dispatch, a session policy and a workspace agent with an empty tool list. They accept
 completed text responses and a small allowlist of token counts from JSON events. Codex
 uses read-only mode. Claude Code disables session persistence and rejects exposed tools,
 MCP servers, plugins or skills. A reported model or effort that conflicts with the request
