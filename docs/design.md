@@ -196,7 +196,8 @@ the terms. These commands plan calls only. They can check local CLI help, versio
 status, but never send the brief to a provider or launch a model. Discovery reports installed
 commands (`codex`, `claude`, `agy`), authentication when known and any model or effort choices
 listed in help. Keep raw CLI output private. Even a listed model and effort can have unknown
-support together. Only the quick proposal stage with two Codex sessions can become runnable.
+support together. Only quick proposals can run. Choose two sessions from Codex and Claude
+Code, in any combination, with the invoking agent as synthesizer.
 
 1. Run `node "$helper" setup` to review saved presets or see proposals for this machine.
    Quick uses two participants for proposals followed by synthesis. Balanced and thorough
@@ -236,41 +237,47 @@ the plan.
 
 ### Running a quick panel
 
-Use the existing authenticated Codex CLI on a trusted machine. Ordinary subagents and forked
-skills keep inheriting the invoking model. Only the two independent top-level `codex exec`
-processes here take participant model and effort choices.
+Use the authenticated CLI for each chosen provider on a trusted machine. Each participant
+runs in an independent top-level process (`codex exec` or `claude --print`) with its own
+model and effort. Ordinary subagents and forked skills keep inheriting the invoking model.
 
-The adapter offers **packet** access. A read-only shell alone could still inspect other files,
-so this adapter leaves repository browsing unavailable. Include the permitted excerpts from
+Both adapters offer **packet** access. A read-only shell alone could still inspect other files,
+so neither adapter permits repository browsing. Include the permitted excerpts from
 the confirmed revision in the brief itself. Check that the packet and perspectives contain
 no credentials, unrelated private material, earlier runs or peer work. If the task needs
 more context, prepare and confirm a new brief.
 
-1. With permission for one separate live call, run `node "$helper" isolation`. It submits
-   only a harmless request to test access to a temporary sample file. It expects the CLI
-   to expose no relevant tools and checks for file changes and unexpected events. The
-   check records a local fingerprint in `~/.config/panel/codex-isolation`. Repeat after
-   CLI or environment changes. This smoke test relies on a trusted installation honoring
-   its flags. It cannot certify a modified CLI or managed configuration. If isolation
-   is uncertain or unavailable, stop. Never fall back to a normal interactive session.
+1. Check isolation for the providers you chose. Obtain permission for each separate live
+   call. Each sends only a request to test access to a temporary sample file.
+
+   - For Codex, run `node "$helper" isolation` once per installation.
+   - For Claude Code, run `node "$helper" isolation claude "$model" "$effort"` for each
+     distinct pair, for example `node "$helper" isolation claude sonnet medium`.
+
+   The check expects no relevant tools, file changes or unexpected events. It saves an
+   installation fingerprint under `~/.config/panel/` on success. Repeat after CLI or
+   environment changes. This smoke test relies on a trusted installation honoring its
+   flags. It cannot certify a modified CLI or managed configuration. If isolation is
+   uncertain or unavailable, stop. Never fall back to a normal interactive session.
 2. Prepare a private request file. Replace the models and efforts as agreed. Choose a
    specific effort for each session. The `highest` placeholder keeps the plan from running.
-   For example, after the user grants both permissions, two sessions at the CLI default
-   model can use
+   For example, after the user grants sharing permission for both providers and the
+   invoking agent, a mixed panel can use
 
    ```json
    {
      "mode": "quick",
      "participants": [
        { "provider": "codex", "model": "default", "effort": "medium" },
-       { "provider": "codex", "model": "default", "effort": "medium" }
+       { "provider": "claude", "model": "sonnet", "effort": "medium" }
      ],
      "synthesizer": "invoker",
-     "share": { "brief": ["codex"], "peers": ["invoker"] }
+     "share": { "brief": ["codex", "claude"], "peers": ["invoker"] }
    }
    ```
 
-3. Repeat preflight and obtain the approvals above. Require `runnable: true`. Run
+3. Repeat preflight and obtain the approvals above. Check `capabilities` by participant ID.
+   One verified Claude selection does not cover a different pair. Require `runnable: true`. Run
    `node "$helper" quick "$runId" "$approval" "$request"` with that plan's `approval`.
    It binds the plan to this confirmed run. There are two proposal calls, followed by
    synthesis in the invoking session. The estimate reserves room for retries. This
@@ -294,13 +301,16 @@ more context, prepare and confirm a new brief.
    `quick/synthesis.json` alongside the proposals. Return the summary, artifact and local
    record location. Remove temporary inputs. Start no subsequent phase and publish nothing.
 
-Provider adapters expose `capabilities()` with a verified isolation mode and installation
+Provider adapters expose `capabilities(selection)` with a verified isolation mode and installation
 fingerprint, or report unavailable. `execute(selection, packet, fingerprint)` receives one
 stable participant ID, requested settings and optional perspective with the common brief
 and revision. It returns the ID, requested and observed settings, usage and either a proposal
-or a normalized failure. Keep unverifiable values `unknown`. Codex uses ephemeral, empty
-working directories, read-only mode, disabled tools and a packet on standard input. It
-accepts completed text responses and a small allowlist of token counts from JSON events.
+or a normalized failure. Keep unverifiable values `unknown`. Both adapters use temporary,
+empty working directories, disabled tools and a packet on standard input. They accept
+completed text responses and a small allowlist of token counts from JSON events. Codex
+uses read-only mode. Claude Code disables session persistence and rejects exposed tools,
+MCP servers, plugins or skills. A reported model or effort that conflicts with the request
+pauses comparison. A missing effort stays `unknown`.
 
 ## Settings catalog
 
