@@ -141,6 +141,54 @@ consumers' `mattpocock/skills` snapshot too (2026-11-26), by the `shared-skills`
 so `what-next`'s routes work here; that install upgraded the lock to version 2, which left the
 local entries' hashes empty.
 
+### Preparing a panel brief
+
+After `/grill-with-docs`, the invoking agent can prepare a brief before the user starts
+`/to-spec`. Recommend grilling for a raw idea. Accept a detailed brief directly. Use the current
+discussion, a resumed handoff, a saved brief or the document the user names. In a fresh session,
+list missing context and ask for it. Grilling may have recorded only terms and selected decisions.
+Keep unanswered questions open. Only the user can change a binding constraint.
+
+For this first stage, use the source helper from the target repository, with an absolute path
+to `skills/panel/panel.mjs`. Shared installation and participant execution come later.
+Prepare a private UTF-8 JSON file outside the checkout. Include only permitted material and
+remove credentials. For example, a user deciding how to handle conflicting edits might review
+this draft.
+
+```json
+{
+  "brief": {
+    "source": "Design discussion. Two people can edit the same shopping list offline.",
+    "artifact": "Implementation plan",
+    "goals": "Preserve both sets of edits when the devices reconnect.",
+    "bindingConstraints": "No hosted service.",
+    "nonGoals": "Live collaboration",
+    "settledDecisions": "Store lists locally.",
+    "openQuestions": "Who resolves conflicts?",
+    "permittedContext": "Only the material in this brief.",
+    "evaluationCriteria": "Show how edits survive a failed sync."
+  },
+  "perspectives": ["Consider recovery on a full disk."]
+}
+```
+
+Include the actual source material, even for a named document. Each brief field needs text.
+Use “none” only when established. Optional perspectives stay outside the common brief.
+To revise a saved record, copy its `brief` and `perspectives` into a fresh draft.
+
+1. Run `node "$helper" preview "$draft"`. Show the full brief, separate perspectives and
+   input commit to the user. Highlight edits and repeat the preview after every correction.
+   Ask for confirmation. On cancellation discard the temporary draft and stop. Preview saves
+   nothing.
+2. Only after approval run `node "$helper" confirm "$version" "$draft"` with the exact
+   `version` from that preview. A change to the parsed draft or HEAD requires another preview
+   and approval. HEAD identifies the committed revision. Include any relevant uncommitted
+   material explicitly in the source.
+3. Return the new `runId` and remove the temporary draft. Each confirmation writes a separate
+   `panel/runs/<runId>/brief.json` under Git's common directory, visible from linked worktrees.
+   Only the renamed `brief.json` is complete. Neither command launches a provider or advances
+   the workflow.
+
 ## Settings catalog
 
 Values come from reading every copy on 2026-10-26. Abbreviations: AR apexracers, CA causet, CH
