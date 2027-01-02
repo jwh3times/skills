@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -102,6 +104,24 @@ function quick(t, behavior = "") {
       }
       answer = JSON.stringify({ proposal: id + " draft" });
       if (id === "second") {
+        if (${JSON.stringify(behavior)} === "crash") {
+          const end = Date.now() + 60000;
+          while (!fs.existsSync(log("release")) && Date.now() < end) {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+          }
+          process.exit(2);
+        }
+        if (${JSON.stringify(behavior)} === "slow" && !fs.existsSync(log("recover"))) {
+          fs.writeFileSync(log("pid"), String(process.pid));
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);
+        }
+        if (input.perspective === "Simplicity" && ${JSON.stringify(behavior)} === "transient") {
+          if (!fs.existsSync(log("retry"))) {
+            fs.writeFileSync(log("retry"), "");
+            process.exit(75);
+          }
+        }
+        if (!input.perspective) process.exit(2);
         switch (${JSON.stringify(behavior)}) {
           case "missing": process.exit(2); break;
           case "malformed": answer = "{}"; break;
@@ -126,6 +146,116 @@ function quick(t, behavior = "") {
   const read = (name) => JSON.parse(readFileSync(join(dir, ".git", name), "utf8"));
   return { ...setup, request, read };
 }
+
+test("partial panels retry only transient attempts and disclose reduced coverage", (t) => {
+  const { request, ok, plan, runId, file, calls } = quick(t, "transient");
+  request.participants.push(request.participants[0]);
+  ok("isolation");
+  const result = ok("quick", runId, plan(request).approval, file);
+  assert.equal(result.stage, "synthesis");
+  assert.equal(result.coverage, "reduced");
+  assert.equal(result.results[2].failure, "provider");
+  assert.deepEqual(result.attempts.filter((a) => a.id === "p2").map((a) => a.status), ["transient", "completed"]);
+  writeFileSync(file, JSON.stringify({ artifact: "Plan", summary: "Summary", decisions: [
+    { participants: ["p1"], choice: "Choice", evidence: "Evidence" },
+  ], openQuestions: "None" }));
+  ok("finish", runId, file);
+  plan(request);
+  const finished = ok("resume", runId, file);
+  assert.equal(finished.stage, "completed");
+  assert.deepEqual(finished.repeat, []);
+  assert.equal(calls().filter((s) => s.startsWith("codex exec")).length, 5);
+});
+
+test("timeouts stop the process tree after one retry and pause below two drafts", (t) => {
+  const { request, ok, plan, runId, file, calls, read } = quick(t, "slow");
+  request.timeoutMs = 1500;
+  ok("isolation");
+  const result = ok("quick", runId, plan(request).approval, file);
+  assert.equal(result.stage, "paused");
+  assert.equal(result.results[1].failure, "timeout");
+  assert.deepEqual(result.attempts.filter((a) => a.id === "p2").map((a) => a.status), ["timeout", "timeout"]);
+  assert.equal(calls().filter((s) => s.startsWith("codex exec")).length, 4);
+  assert.throws(() => process.kill(read("pid"), 0), { code: "ESRCH" });
+});
+
+test("linked worktrees cancel and resume one writer with approved dependencies", async (t) => {
+  const { request, ok, run, plan, runId, file, calls, dir, env, read } = quick(t, "slow");
+  const linked = join(dir, "linked");
+  const git = (...args) => execFileSync("git", args, { cwd: dir });
+  git("worktree", "add", "-q", "--detach", linked);
+  const state = join("panel", "runs", runId, "quick", "proposals.json");
+  const fromLinked = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: linked, env, encoding: "utf8" });
+  ok("isolation");
+  const active = spawn(process.execPath, [cli, "quick", runId, plan(request).approval, file], { cwd: dir, env });
+  const done = once(active, "close");
+  for (let i = 0; i < 1200 && active.exitCode === null; i++) {
+    if (existsSync(join(dir, ".git", "pid")) && existsSync(join(dir, ".git", state)) &&
+        read(state).results[0]?.proposal) break;
+    await delay(50);
+  }
+  assert.equal(fromLinked("cancel", runId).status, 0);
+  assert.equal((await done)[0], 0);
+  assert.equal(read(state).results[1].failure, "cancelled");
+  assert.throws(() => process.kill(read("pid"), 0), { code: "ESRCH" });
+  const preview = ok("resume", runId, file);
+  assert.deepEqual(preview.repeat, ["p2"]);
+  assert.deepEqual(preview.reuse, ["p1"]);
+  request.participants[0].model = "changed";
+  plan(request);
+  assert.equal(run("resume", runId, preview.approval, file).status, 1);
+  assert.deepEqual(ok("resume", runId, file).invalidated, ["p1"]);
+  request.participants[0].model = "example";
+  plan(request);
+  writeFileSync(join(dir, ".git", "recover"), "");
+  const workers = [dir, linked].map((cwd) => once(spawn(process.execPath,
+    [cli, "resume", runId, preview.approval, file], { cwd, env }), "close"));
+  assert.deepEqual((await Promise.all(workers)).map(([code]) => code).sort(), [0, 1]);
+  assert.equal(read(state).stage, "synthesis");
+  assert.deepEqual(ok("resume", runId, file).repeat, []);
+  const revision = { artifact: "Plan", summary: "Summary", decisions: [
+    { participants: ["p1"], choice: "Choice", evidence: "Evidence" },
+  ], openQuestions: "None" };
+  writeFileSync(file, JSON.stringify(revision));
+  ok("finish", runId, file);
+  plan(request);
+  assert.equal(ok("resume", runId, file).stage, "completed");
+  request.participants[1].effort = "medium";
+  plan(request);
+  const changed = ok("resume", runId, file);
+  assert.deepEqual(changed.repeat, ["p2"]);
+  assert.deepEqual(changed.invalidated, ["p2", "synthesis"]);
+  assert.equal(calls().filter((s) => s.startsWith("codex exec")).length, 4);
+  git("-C", linked, "commit", "-q", "--allow-empty", "-m", "changed");
+  assert.equal(fromLinked("resume", runId, file).status, 1);
+  const briefPath = join(dir, ".git", "panel", "runs", runId, "brief.json");
+  const record = JSON.parse(readFileSync(briefPath, "utf8"));
+  record.brief.source = "edited";
+  writeFileSync(briefPath, JSON.stringify(record));
+  assert.equal(run("resume", runId, file).status, 1);
+});
+
+test("dead writer leaves one durable proposal alongside an interrupted save", async (t) => {
+  const { request, ok, plan, runId, file, dir, env, read } = quick(t, "crash");
+  const state = join("panel", "runs", runId, "quick", "proposals.json");
+  ok("isolation");
+  const active = spawn(process.execPath, [cli, "quick", runId, plan(request).approval, file], { cwd: dir, env });
+  const done = once(active, "close");
+  for (let i = 0; i < 1200 && active.exitCode === null; i++) {
+    if (existsSync(join(dir, ".git", state)) && read(state).results[0]?.proposal) break;
+    await delay(50);
+  }
+  active.kill("SIGKILL");
+  await done;
+  writeFileSync(join(dir, ".git", "release"), "");
+  assert.ok(read(state).results[0]?.proposal);
+  writeFileSync(join(dir, ".git", state + "." + crypto.randomUUID()), "{");
+  const preview = ok("resume", runId, file);
+  assert.deepEqual(preview.repeat, ["p2"]);
+  assert.deepEqual(preview.reuse, ["p1"]);
+  assert.equal(preview.attempts.find((a) => a.id === "p2").status, "interrupted");
+  assert.equal(ok("resume", runId, preview.approval, file).stage, "paused");
+});
 
 const agyHelp = `--agent Agent for the current CLI session
 --input-format Input format for print mode (text, stream-json)

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setup, save, preflight, adapters, checkPair, participantId } from "./presets.mjs";
+import { cancel, dispatch, exclusive, proposals, saveSynthesis } from "./recovery.mjs";
 
 function revParse(...args) {
   // A separate Git directory may end in whitespace. Remove only Git's line terminator.
@@ -57,35 +58,22 @@ function confirm(file, version) {
 
 function finish(record, file) {
   const dir = join(runsDirectory(), record.runId, "quick");
-  const { stage, plan, results } = JSON.parse(readFileSync(join(dir, "proposals.json"), "utf8"));
-  if (stage !== "synthesis" || plan.version !== record.version || plan.runId !== record.runId ||
-      results.length !== 2 || !results.every((r, i) => r.id === participantId(i) && hasText(r.proposal))) {
+  const state = proposals(dir, record);
+  const { stage, results } = state ?? {};
+  if (stage !== "synthesis" ||
+      results.filter((r, i) => r.id === participantId(i) && hasText(r.proposal)).length < 2) {
     throw new Error("Need two usable proposals");
   }
   const revision = JSON.parse(readFileSync(file, "utf8"));
   const { artifact, summary, decisions, openQuestions } = revision;
   if (![artifact, summary, openQuestions].every(hasText) || !Array.isArray(decisions) || !decisions.length ||
       !decisions.every((d) => hasText(d?.choice) && hasText(d.evidence) && Array.isArray(d.participants) &&
-        d.participants.length && d.participants.every((id) => ["p1", "p2", "invoker"].includes(id)))) {
+        d.participants.length && d.participants.every((id) =>
+          id === "invoker" || results.some((r) => r.id === id && hasText(r.proposal))))) {
     throw new Error("Need a standalone artifact, summary, attributable decisions with evidence and open questions");
   }
   const final = { runId: record.runId, version: record.version, judge: "invoker", revision };
-  writeFileSync(join(dir, "synthesis.json"), JSON.stringify(final, null, 2), { flag: "wx", mode: 0o600 });
-  return final;
-}
-
-async function quick(record, plan, approval) {
-  if (!plan.runnable || plan.approval !== approval) throw new Error("Unavailable or changed. Repeat preflight.");
-  const dir = join(runsDirectory(), record.runId, "quick");
-  mkdirSync(dir, { mode: 0o700 });
-  const { inputRevision, brief } = record;
-  const results = await Promise.all(plan.participants.map((participant) =>
-    adapters[participant.provider].execute(participant, { inputRevision, brief },
-      plan.capabilities[participant.id].fingerprint)));
-  const stage = results.every((r) => r.proposal) ? "synthesis" : "paused";
-  const result = { plan, stage, results };
-  writeFileSync(join(dir, "proposals.json"), JSON.stringify(result, null, 2), { flag: "wx", mode: 0o600 });
-  return result;
+  return saveSynthesis(dir, state, final);
 }
 
 function main([command, ...args]) {
@@ -96,20 +84,27 @@ function main([command, ...args]) {
   if (command === "setup" && args.length <= 1) return setup(...args);
   if (command === "save" && [1, 2].includes(args.length)) return save(...args);
   if ((command === "finish" && args.length === 2) || (command === "preflight" && [1, 2].includes(args.length)) ||
-      (command === "quick" && args.length === 3)) {
+      (command === "quick" && args.length === 3) || (command === "cancel" && args.length === 1) ||
+      (command === "resume" && [2, 3].includes(args.length))) {
     const [runId, value, file] = args;
     if (!/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid run ID");
+    const dir = join(runsDirectory(), runId, "quick");
+    if (command === "cancel") return cancel(dir);
     const record = JSON.parse(readFileSync(join(runsDirectory(), runId, "brief.json"), "utf8"));
     if (record.version !== briefVersion(record) || record.runId !== runId || record.inputRevision !== revParse("HEAD")) {
       throw new Error("Confirm the current brief first.");
     }
-    if (command === "finish") return finish(record, value);
-    if (command === "quick") return quick(record, preflight(record, file), value);
+    if (command === "finish") return exclusive(dir, () => finish(record, value));
+    if (command === "quick" || command === "resume") {
+      const plan = preflight(record, file ?? value);
+      if (!file) return dispatch(dir, record, plan, true);
+      return exclusive(dir, (signal) => dispatch(dir, record, plan, command === "resume", value, signal));
+    }
     return preflight(record, value);
   }
   if (command === "preview" && args.length === 1) return preview(args[0]);
   if (command === "confirm" && args.length === 2) return confirm(args[1], args[0]);
-  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation [(claude|antigravity) MODEL EFFORT] | quick RUN APPROVAL FILE | finish RUN FILE");
+  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation [(claude|antigravity) MODEL EFFORT] | quick RUN APPROVAL FILE | finish RUN FILE | cancel RUN | resume RUN [APPROVAL] FILE");
 }
 
 try {
