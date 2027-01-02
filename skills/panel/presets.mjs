@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { discover, providers } from "./discovery.mjs";
+import { capabilities } from "./codex.mjs";
 
 const config = join(homedir(), ".config", "panel", "presets.json");
 const weights = { alignment: 25, feasibility: 20, simplicity: 15, completeness: 15,
@@ -90,6 +91,7 @@ function support({ provider, model, effort }, inventory) {
 
 export function setup(file) {
   const inventory = discover();
+  if (inventory.codex.auth === "authenticated") inventory.codex.adapter = capabilities().isolation;
   const source = file ?? (existsSync(config) ? config : undefined);
   const presets = source ? read(source) : propose(inventory);
   fields(presets, modes, true);
@@ -174,13 +176,20 @@ export function preflight(record, file) {
     peers: peers.filter((p) => !share.peers?.includes(p)),
   };
   const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
-  return {
+  const sharingApproved = !missingSharing.brief.length && !missingSharing.peers.length;
+  const adapter = mode === "quick" && inventory.codex.adapter === "packet" ? capabilities() : undefined;
+  const runnable = sharingApproved && synthesizer === "invoker" && adapter?.isolation === "packet" &&
+    participants.every((p) => p.provider === "codex" && p.effort !== "highest" && statuses[p.id] === "unknown");
+  if (runnable) stages[0].runnable = true;
+  const plan = {
     runId: record.runId, version: record.version, mode, providers: inventory,
     participants,
     synthesizer, weights: Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, value / total])),
     stages, calls, support: statuses, recipients: { brief, peers }, missingSharing,
-    sharingApproved: !missingSharing.brief.length && !missingSharing.peers.length,
+    sharingApproved, adapter,
     executionConfirmation: !saved || Object.keys(overrides).length > 0 || calls.maximum > Math.min(trustedCalls, 20),
-    runnable: false,
+    runnable,
   };
+  const approval = createHash("sha256").update(JSON.stringify([plan, record])).digest("hex");
+  return { ...plan, approval };
 }

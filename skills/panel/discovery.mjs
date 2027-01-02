@@ -8,7 +8,7 @@ const commands = { codex: "codex", claude: "claude", antigravity: "agy" };
 export const providers = Object.keys(commands);
 
 // Only search explicit absolute PATH entries. Never implicitly search the current repository.
-function locate(command) {
+export function locate(command) {
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(isAbsolute)) {
     for (const suffix of windows ? [".exe", ".cmd"] : [""]) {
       const path = join(dir, command + suffix);
@@ -23,16 +23,21 @@ function locate(command) {
 }
 
 // Fixed informational arguments only. Keep all raw output (including stderr) private.
-function probe(path, ...args) {
+export function launch(path, args, options) {
+  if (!windows || !path.endsWith(".cmd")) return [path, args, options];
+  // Never put prompt text or free-form arguments on a cmd.exe command line.
+  if (args.some((arg) => !/^[\w./:=-]+$/.test(arg))) throw new Error("Unsafe provider argument");
+  return [join(process.env.SystemRoot, "System32", "cmd.exe"),
+    ["/d", "/v:off", "/s", "/c", '""%PANEL_COMMAND%" ' + args.join(" ") + '"'],
+    { ...options, windowsVerbatimArguments: true, env: { ...(options.env ?? process.env), PANEL_COMMAND: path } }];
+}
+
+export function probe(path, ...args) {
   const options = {
     cwd: homedir(), encoding: "utf8", timeout: 5000, windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   };
-  const result = windows && path.endsWith(".cmd")
-    ? spawnSync(join(process.env.SystemRoot, "System32", "cmd.exe"),
-      ["/d", "/v:off", "/s", "/c", '""%PANEL_COMMAND%" ' + args.join(" ") + '"'],
-      { ...options, windowsVerbatimArguments: true, env: { ...process.env, PANEL_COMMAND: path } })
-    : spawnSync(path, args, options);
+  const result = spawnSync(...launch(path, args, options));
   return result.error ? null : result;
 }
 

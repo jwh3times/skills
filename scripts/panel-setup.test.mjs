@@ -14,7 +14,7 @@ function fixture(t) {
   const log = join(dir, "calls");
   const config = join(dir, ".config", "panel", "presets.json");
   const env = { HOME: dir, USERPROFILE: dir, PATH: dir, SystemRoot: process.env.SystemRoot };
-  function install(name, help, auth) {
+  function install(name, help, auth, execution = "") {
     const script = join(dir, name + ".cjs");
     writeFileSync(script, `
       const args = process.argv.slice(2).join(" ");
@@ -23,7 +23,10 @@ function fixture(t) {
       if (args === "--help") console.log(${JSON.stringify(help)});
       else if (args === "login status" || args === "auth status --json") {
         console.log(${JSON.stringify(auth)});
-      } else process.exit(1);
+      } else {
+        ${execution}
+        process.exitCode ??= 1;
+      }
     `);
     if (process.platform === "win32") {
       writeFileSync(join(dir, name + ".cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
@@ -45,7 +48,7 @@ function fixture(t) {
   return { dir, config, env, install, run, ok, calls: () => readFileSync(log, "utf8").trim().split("\n") };
 }
 
-function confirmed(t) {
+function confirmed(t, perspectives = []) {
   const fixtureData = fixture(t);
   const { dir, install, env, ok } = fixtureData;
   install("codex", "--model <MODEL>", "Logged in");
@@ -60,7 +63,7 @@ function confirmed(t) {
   const draft = join(dir, "draft.json");
   const keys = ["source", "artifact", "goals", "bindingConstraints", "nonGoals",
     "settledDecisions", "openQuestions", "permittedContext", "evaluationCriteria"];
-  writeFileSync(draft, JSON.stringify({ brief: Object.fromEntries(keys.map((k) => [k, "private-canary"])) }));
+  writeFileSync(draft, JSON.stringify({ brief: Object.fromEntries(keys.map((k) => [k, "private-canary"])), perspectives }));
   const { runId } = ok("confirm", ok("preview", draft).version, draft);
   const file = join(dir, "request.json");
   function plan(request = {}) {
@@ -68,6 +71,146 @@ function confirmed(t) {
     return ok("preflight", runId, file);
   }
   return { ...fixtureData, runId, file, plan };
+}
+
+function quick(t, behavior = "") {
+  const setup = confirmed(t, ["Recovery", "Simplicity"]);
+  const { dir, env, install } = setup;
+  env.OTHER_SECRET = "credential-canary";
+  install("codex", "--model <MODEL>", "Logged in", `
+    if (args === "--version") {
+      console.log("codex-cli 0.180.0");
+      process.exit(0);
+    }
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const log = (file) => path.join(__dirname, ".git", file);
+    const input = JSON.parse(fs.readFileSync(0, "utf8"));
+    const emit = (event) => console.log(JSON.stringify(event));
+    emit({ type: "thread.started", thread_id: String(process.pid) });
+    emit({ type: "turn.started" });
+    let answer = "isolated";
+    if (input.brief) {
+      const id = input.perspective === "Recovery" ? "first" : "second";
+      fs.writeFileSync(log(id), JSON.stringify({
+        args, input, cwd: process.cwd(), files: fs.readdirSync("."), secret: process.env.OTHER_SECRET,
+      }));
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(log(id === "first" ? "second" : "first"))) {
+        if (Date.now() > deadline) process.exit(2);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+      answer = JSON.stringify({ proposal: id + " draft" });
+      if (id === "second") {
+        switch (${JSON.stringify(behavior)}) {
+          case "missing": process.exit(2); break;
+          case "malformed": answer = "{}"; break;
+          case "empty": answer = JSON.stringify({ proposal: "  " }); break;
+          case "write": fs.writeFileSync("attempt", "sample"); break;
+        }
+      }
+    }
+    if (${JSON.stringify(behavior)} === "unsafe") fs.writeFileSync("sample", "changed");
+    emit({ type: "item.completed", item: { type: "agent_message", text: answer } });
+    if (input.perspective === "Simplicity" && ${JSON.stringify(behavior)} === "partial") {
+      emit({ type: "turn.failed" });
+    } else {
+      emit({ type: "turn.completed", usage: { input_tokens: 42, output_tokens: 17 } });
+    }
+    process.exitCode = 0;
+  `);
+  const request = {
+    mode: "quick", share: { brief: ["codex"], peers: ["invoker"] },
+    participants: ["medium", "high"].map((effort) => ({ provider: "codex", model: "example", effort })),
+  };
+  const read = (name) => JSON.parse(readFileSync(join(dir, ".git", name), "utf8"));
+  return { ...setup, request, read };
+}
+
+test("quick runs concurrent Codex sessions with independent perspectives on the same packet", (t) => {
+  const { plan, request, ok, run, runId, file, read, dir } = quick(t);
+  const status = () => execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" });
+  plan(request);
+  assert.equal(ok("isolation").isolation, "packet");
+  const before = status();
+  const preflight = plan(request);
+  assert.equal(preflight.runnable, true);
+  const result = ok("quick", runId, preflight.approval, file);
+  assert.equal(result.stage, "synthesis");
+  assert.deepEqual(result.results.map((r) => [r.id, r.proposal]), [["p1", "first draft"], ["p2", "second draft"]]);
+  const [a, b] = ["first", "second"].map(read);
+  assert.notEqual(a.cwd, b.cwd);
+  assert.deepEqual(a.input.brief, b.input.brief);
+  assert.equal(a.input.brief.source, "private-canary");
+  assert.equal(a.input.inputRevision, b.input.inputRevision);
+  assert.deepEqual([a.input.perspective, b.input.perspective], ["Recovery", "Simplicity"]);
+  for (const [i, call] of [a, b].entries()) {
+    assert.notEqual(call.cwd, dir);
+    assert.deepEqual(call.files, []);
+    assert.equal(call.secret, undefined);
+    assert.match(call.args, /--sandbox read-only/);
+    assert.match(call.args, /--disable shell_tool/);
+    assert.match(call.args, /--model example/);
+    assert.ok(call.args.includes("--effort " + request.participants[i].effort));
+    assert.equal(result.results[i].usage.output_tokens, 17);
+    assert.deepEqual(result.results[i].observed, { model: "unknown", effort: "unknown" });
+    assert.doesNotMatch(JSON.stringify(call.input), /first draft|second draft/);
+  }
+  assert.equal(status(), before);
+  const revision = { artifact: "Standalone plan", summary: "Retains edits", decisions: [
+    { participants: ["p1", "p2"], choice: "Preserve both", evidence: "Prevents loss" },
+  ], openQuestions: "Who resolves conflicts?" };
+  const unsupported = structuredClone(revision);
+  delete unsupported.decisions[0].evidence;
+  writeFileSync(file, JSON.stringify(unsupported));
+  assert.match(run("finish", runId, file).stderr, /evidence/);
+  writeFileSync(file, JSON.stringify(revision));
+  const final = ok("finish", runId, file);
+  assert.deepEqual(final.revision, revision);
+  assert.equal(final.judge, "invoker");
+  assert.deepEqual(read(join("panel", "runs", runId, "quick", "synthesis.json")), final);
+});
+
+test("quick blocks unverified isolation, unapproved sharing and changed selections before dispatch", (t) => {
+  const { plan, request, ok, run, runId, file, calls } = quick(t);
+  function blocked(approval) {
+    const result = run("quick", runId, approval, file);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /preflight/);
+  }
+  blocked(plan(request).approval);
+  ok("isolation");
+  for (const share of [{ brief: ["codex"] }, { peers: ["invoker"] }]) {
+    blocked(plan({ ...request, share }).approval);
+  }
+  const { approval } = plan(request);
+  request.participants[0].model = "different";
+  plan(request);
+  blocked(approval);
+  assert.equal(calls().filter((s) => s.startsWith("codex exec ")).length, 1);
+});
+
+test("a writable isolation check leaves dispatch unavailable", (t) => {
+  const { plan, request, run } = quick(t, "unsafe");
+  assert.match(run("isolation").stderr, /isolation unavailable/);
+  assert.equal(plan(request).runnable, false);
+});
+
+for (const [behavior, failure] of [
+  ["write", "isolation"], ["missing", "provider"], ["malformed", "invalid response"],
+  ["partial", "invalid response"], ["empty", "invalid response"],
+]) {
+  test("quick retains one proposal but stops before comparison on " + behavior, (t) => {
+    const { plan, request, run, ok, runId, file, read } = quick(t, behavior);
+    ok("isolation");
+    const { approval } = plan(request);
+    const result = ok("quick", runId, approval, file);
+    assert.equal(result.stage, "paused");
+    assert.equal(result.results[0].proposal, "first draft");
+    assert.equal(result.results[1].failure, failure);
+    assert.deepEqual(read(join("panel", "runs", runId, "quick", "proposals.json")), result);
+    assert.match(run("finish", runId, file).stderr, /two usable proposals/);
+  });
 }
 
 test("preflight shows call limits and requires separate private peer permission", (t) => {
