@@ -13,7 +13,7 @@ const config = join(homedir(), ".config", "panel", "presets.json");
 const weights = { alignment: 25, feasibility: 20, simplicity: 15, completeness: 15,
   risks: 10, originality: 10, clarity: 5 };
 const defaults = {
-  quick: { count: 2, limit: 2, effort: "medium" },
+  quick: { count: 2, limit: 5, effort: "medium" },
   balanced: { count: 3, limit: 5, effort: "high" },
   thorough: { count: 3, limit: 5, effort: "highest" },
 };
@@ -186,8 +186,9 @@ function schedule(mode, { participants, synthesizer, rebuttal }) {
 
 export function preflight(record, file) {
   const request = file ? read(file) : {};
-  fields(request, ["mode", "share", ...options]);
-  const { mode = "balanced", share = {}, ...overrides } = request;
+  fields(request, ["mode", "share", "timeoutMs", ...options]);
+  const { mode = "balanced", share = {}, timeoutMs = 180000, ...overrides } = request;
+  requireValid(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647);
   requireValid(modes.includes(mode));
   fields(share, ["brief", "peers"]);
   for (const list of Object.values(share)) {
@@ -226,7 +227,7 @@ export function preflight(record, file) {
     stages, calls, support: statuses, recipients: { brief, peers }, missingSharing,
     sharingApproved, capabilities,
     executionConfirmation: !saved || Object.keys(overrides).length > 0 || calls.maximum > Math.min(trustedCalls, 20),
-    runnable,
+    timeoutMs, runnable,
   };
   const approval = createHash("sha256").update(JSON.stringify([plan, record])).digest("hex");
   return { ...plan, approval };
