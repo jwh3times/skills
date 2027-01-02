@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setup, save, preflight, adapters, checkClaude } from "./presets.mjs";
+import { setup, save, preflight, adapters, checkClaude, participantId } from "./presets.mjs";
 
 function revParse(...args) {
   // A separate Git directory may end in whitespace. Remove only Git's line terminator.
@@ -59,7 +59,7 @@ function finish(record, file) {
   const dir = join(runsDirectory(), record.runId, "quick");
   const { stage, plan, results } = JSON.parse(readFileSync(join(dir, "proposals.json"), "utf8"));
   if (stage !== "synthesis" || plan.version !== record.version || plan.runId !== record.runId ||
-      results.length !== 2 || !results.every((r, i) => r.id === "p" + (i + 1) && hasText(r.proposal))) {
+      results.length !== 2 || !results.every((r, i) => r.id === participantId(i) && hasText(r.proposal))) {
     throw new Error("Need two usable proposals");
   }
   const revision = JSON.parse(readFileSync(file, "utf8"));

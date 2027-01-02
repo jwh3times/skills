@@ -101,13 +101,17 @@ export function checkClaude(model, effort) {
   return claude.isolation(selection);
 }
 
+export function participantId(index) {
+  return "p" + (index + 1);
+}
+
 function resolveAdapters(inventory, participants) {
   const capabilities = {};
   for (const [i, p] of participants.entries()) {
     const info = inventory[p.provider];
     if (info.auth !== "authenticated" || !adapters[p.provider]) continue;
     const capability = adapters[p.provider].capabilities(p);
-    capabilities["p" + (i + 1)] = capability;
+    capabilities[participantId(i)] = capability;
     if (capability.isolation === "packet") info.adapter = "packet";
   }
   return capabilities;
@@ -186,7 +190,7 @@ export function preflight(record, file) {
   const preset = { ...presets[mode], ...overrides };
   const { synthesizer, weights, trustedCalls } = preset;
   const participants = preset.participants.map((p, i) => ({
-    ...p, id: "p" + (i + 1), perspective: record.perspectives[i],
+    ...p, id: participantId(i), perspective: record.perspectives[i],
   }));
   requireValid(record.perspectives.length <= participants.length);
   const statuses = Object.fromEntries(participants.map((p) => [p.id, support(p, inventory)]));

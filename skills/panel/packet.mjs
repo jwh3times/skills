@@ -57,7 +57,8 @@ export function packetAdapter({ provider, flags, versionPattern, decode, stdin =
         cwd, env: environment(), windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
       });
       const child = execFile(...command, (error, stdout) => {
-        resolve(error ? { failure: error.killed ? "interrupted" : classifyError?.(stdout) ?? "provider" } : { stdout });
+        const failure = error?.killed ? "interrupted" : classifyError?.(stdout);
+        resolve(error || failure ? { failure: failure ?? "provider" } : { stdout });
       });
       child.stdin.on("error", () => resolve({ failure: "input" }));
       child.stdin.end(JSON.stringify(input));

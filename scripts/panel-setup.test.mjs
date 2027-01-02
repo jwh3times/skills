@@ -146,7 +146,7 @@ function mixed(t, behavior = "") {
     const init = { type: "system", subtype: "init", model, tools: [], mcp_servers: [], plugins: [], skills: [] };
     if (mode === "tool") init.tools.push("Read");
     if (mode === "mcp") init.mcp_servers.push({ name: "remote" });
-    if (input.brief && mode === "effort") init.effort = "low";
+    if (input.brief && mode === "effort") init.effort = "minimal";
     emit(init);
     emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
     if (input.brief) {
@@ -154,9 +154,9 @@ function mixed(t, behavior = "") {
       fs.writeFileSync(log, JSON.stringify({ args, input, cwd: process.cwd(), files: fs.readdirSync("."),
         secret: process.env.OTHER_SECRET }));
     }
-    if (input.brief && mode === "auth") {
+    if (input.brief && (mode === "auth" || mode === "expired")) {
       emit({ type: "assistant", error: "authentication_failed", message: { content: [] } });
-      process.exitCode = 1;
+      process.exitCode = mode === "auth" ? 1 : 0;
       return;
     }
     if (input.brief && mode === "event") emit({ type: "tool_progress" });
@@ -223,7 +223,8 @@ for (const behavior of ["tool", "mcp"]) {
 }
 
 for (const [behavior, failure] of [
-  ["auth", "authentication"], ["fallback", "settings mismatch"], ["effort", "settings mismatch"],
+  ["auth", "authentication"], ["expired", "authentication"],
+  ["fallback", "settings mismatch"], ["effort", "settings mismatch"],
   ["partial", "invalid response"], ["malformed", "invalid response"], ["event", "invalid response"],
 ]) {
   test("Claude pauses comparison on " + behavior, (t) => {
@@ -235,7 +236,7 @@ for (const [behavior, failure] of [
     assert.equal(results[0].proposal, "first draft");
     assert.equal(results[1].failure, failure);
     assert.equal(results[1].proposal, undefined);
-    if (behavior === "effort") assert.equal(results[1].observed.effort, "low");
+    if (behavior === "effort") assert.equal(results[1].observed.effort, "minimal");
     if (behavior === "fallback") assert.equal(results[1].observed.model, "claude-opus-4-6");
   });
 }

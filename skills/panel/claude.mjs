@@ -7,7 +7,7 @@ const flags = [
 ];
 
 function classifyError(stdout) {
-  return /"error"\s*:\s*"authentication_failed"/.test(stdout) ? "authentication" : "provider";
+  if (/"error"\s*:\s*"authentication_failed"/.test(stdout)) return "authentication";
 }
 
 function decode(stdout, { model, effort }) {
@@ -35,11 +35,11 @@ function decode(stdout, { model, effort }) {
   if (typeof init.model !== "string" || !/^[a-z0-9][a-z0-9.-]*$/.test(init.model)) throw new Error();
   const observed = {
     model: init.model,
-    effort: ["low", "medium", "high", "xhigh", "max"].includes(init.effort) ? init.effort : "unknown",
+    effort: ["minimal", "low", "medium", "high", "xhigh", "max"].includes(init.effort) ? init.effort : "unknown",
   };
   const alias = ["sonnet", "opus", "haiku", "fable"].includes(model) && init.model.startsWith("claude-" + model + "-");
   if ((model !== "default" && model !== init.model && !alias) ||
-      (observed.effort !== "unknown" && observed.effort !== effort)) {
+      (init.effort !== undefined && init.effort !== effort)) {
     return { failure: "settings mismatch", observed, usage };
   }
   return { text: end.result, usage, observed };
