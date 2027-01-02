@@ -126,7 +126,7 @@ function resolveAdapters(inventory, participants) {
   return capabilities;
 }
 
-export function setup(file, selections) {
+export function setup(file, selections, mode = "quick") {
   const inventory = discover();
   const source = file ?? (existsSync(config) ? config : undefined);
   const presets = source ? read(source) : propose(inventory);
@@ -139,7 +139,7 @@ export function setup(file, selections) {
     if (synthesizer !== "invoker") statuses[mode].push(support(synthesizer, inventory));
   }
   const version = createHash("sha256").update(JSON.stringify(presets)).digest("hex");
-  const capabilities = resolveAdapters(inventory, selections ?? presets.quick.participants);
+  const capabilities = resolveAdapters(inventory, selections ?? presets[mode].participants);
   return { providers: inventory, presets, version, saved: source === config, support: statuses, capabilities };
 }
 
@@ -196,7 +196,7 @@ export function preflight(record, file) {
   }
   validate(mode, overrides, false);
   const { presets, saved, providers: inventory, capabilities } =
-    setup(undefined, mode === "quick" ? overrides.participants : []);
+    setup(undefined, overrides.participants, mode);
   const preset = { ...presets[mode], ...overrides };
   const { synthesizer, weights, trustedCalls } = preset;
   const participants = preset.participants.map((p, i) => ({
@@ -220,6 +220,7 @@ export function preflight(record, file) {
     participants.every((p) => capabilities[p.id]?.isolation === "packet" &&
       p.effort !== "highest" && statuses[p.id] === "unknown");
   if (runnable) stages[0].runnable = true;
+  if (runnable && mode !== "quick") stages[1].runnable = true;
   const plan = {
     runId: record.runId, version: record.version, mode, providers: inventory,
     participants,

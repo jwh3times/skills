@@ -84,7 +84,7 @@ function main([command, ...args]) {
   if (command === "setup" && args.length <= 1) return setup(...args);
   if (command === "save" && [1, 2].includes(args.length)) return save(...args);
   if ((command === "finish" && args.length === 2) || (command === "preflight" && [1, 2].includes(args.length)) ||
-      (command === "quick" && args.length === 3) || (command === "cancel" && args.length === 1) ||
+      (["quick", "review"].includes(command) && args.length === 3) || (command === "cancel" && args.length === 1) ||
       (command === "resume" && [2, 3].includes(args.length))) {
     const [runId, value, file] = args;
     if (!/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid run ID");
@@ -95,8 +95,11 @@ function main([command, ...args]) {
       throw new Error("Confirm the current brief first.");
     }
     if (command === "finish") return exclusive(dir, () => finish(record, value));
-    if (command === "quick" || command === "resume") {
+    if (command !== "preflight") {
       const plan = preflight(record, file ?? value);
+      if (command !== "resume" && (command === "quick") !== (plan.mode === "quick")) {
+        throw new Error("Command does not match preflight mode");
+      }
       if (!file) return dispatch(dir, record, plan, true);
       return exclusive(dir, (signal) => dispatch(dir, record, plan, command === "resume", value, signal));
     }
@@ -104,7 +107,7 @@ function main([command, ...args]) {
   }
   if (command === "preview" && args.length === 1) return preview(args[0]);
   if (command === "confirm" && args.length === 2) return confirm(args[1], args[0]);
-  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation [(claude|antigravity) MODEL EFFORT] | quick RUN APPROVAL FILE | finish RUN FILE | cancel RUN | resume RUN [APPROVAL] FILE");
+  throw new Error("Usage: panel.mjs preview FILE | confirm VERSION FILE | setup [FILE] | save VERSION [FILE] | preflight RUN [FILE] | isolation [(claude|antigravity) MODEL EFFORT] | (quick|review) RUN APPROVAL FILE | finish RUN FILE | cancel RUN | resume RUN [APPROVAL] FILE");
 }
 
 try {

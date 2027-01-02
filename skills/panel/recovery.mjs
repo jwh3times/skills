@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { adapters } from "./presets.mjs";
+import { anonymity, assess, assignment, compare, proposalInstruction, reviewPacket } from "./scoring.mjs";
 
 function digest(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -80,7 +81,9 @@ export async function exclusive(dir, action) {
 }
 
 function dependencies(plan, participant) {
-  return digest([plan.runId, plan.version, participant, plan.capabilities[participant.id]]);
+  const inputs = [plan.runId, plan.version, participant, plan.capabilities[participant.id]];
+  if (plan.mode !== "quick") inputs.push(proposalInstruction);
+  return digest(inputs);
 }
 
 export function proposals(dir, record) {
@@ -98,7 +101,8 @@ function synthesisDependencies(plan, results) {
 export async function dispatch(dir, record, plan, resume, approval, signal) {
   const prior = proposals(dir, record);
   if (prior && !resume) throw new Error("Use resume for an existing panel.");
-  if (plan.mode !== "quick") throw new Error("Only quick proposals are supported.");
+  if (prior && prior.plan.mode !== plan.mode) throw new Error("Confirm a new run to change mode.");
+  const peer = plan.mode !== "quick";
   const results = plan.participants.map((participant, i) => {
     const result = prior?.results[i];
     if (result?.proposal && result.id === participant.id &&
@@ -114,42 +118,72 @@ export async function dispatch(dir, record, plan, resume, approval, signal) {
   if (final && !complete) invalidated.push("synthesis");
   const expected = resume ? digest([plan.approval, prior, final]) : plan.approval;
   const attempts = prior?.attempts ?? [];
+  const reviewKey = () => digest([plan.participants.map((p) => dependencies(plan, p)),
+    results.map((r) => r?.proposal ? [r.id, r.proposal, r.decisions] : null)]);
+  const round = peer ? { anonymity } : {};
+  function reusable() {
+    return prior?.reviewKey === reviewKey() ? prior.reviews : [];
+  }
+  const reviewRepeat = peer ? plan.participants.filter((_, i) => !reusable()[i]?.assessments) : [];
   if (!signal && writer(dir, false)) throw new Error("Panel already running");
   for (const attempt of attempts) {
     if (attempt.status === "running") attempt.status = "interrupted";
   }
   if (!approval && resume) {
     return { plan, repeat, reuse, invalidated, failures: prior?.results.filter((r) => r?.failure),
-      attempts, stage: complete ? "completed" : repeat.length ? "proposals" : "synthesis",
+      attempts, stage: complete ? "completed" : repeat.length ? "proposals" :
+        peer ? reviewRepeat.length ? "cross-review" : "comparison" : "synthesis",
+      ...(peer && { maximumReviewCalls: 2 * (repeat.length ? plan.participants.length : reviewRepeat.length) }),
       maximumProposalCalls: repeat.length * 2, approval: expected };
   }
   if (!plan.runnable || approval !== expected) throw new Error("Unavailable or changed. Repeat preflight or resume.");
   if (complete) return final;
   const { inputRevision, brief } = record;
   const save = (stage) => saveStage(join(dir, "proposals.json"), {
-    plan, stage, results, attempts, coverage: results.every((r) => r?.proposal) ? "full" : "reduced",
+    plan, stage, results, attempts, ...(round.reviewKey && round.reviewKey !== reviewKey() ? { anonymity } : round),
+    coverage: results.every((r) => r?.proposal) && (!peer || round.complete) ? "full" : "reduced",
   });
+  if (peer && prior?.reviewKey === reviewKey()) {
+    Object.assign(round, { reviewKey: prior.reviewKey, mappings: prior.mappings, reviews: prior.reviews });
+  }
   save("proposals");
   if (final) renameSync(finalPath, finalPath + "." + randomUUID());
-  const jobs = await Promise.allSettled(plan.participants.map(async (participant, i) => {
-    if (results[i]) return;
-    const { id, provider } = participant;
-    for (let n = 1; !signal.aborted; n++) {
-      const attempt = { id, participant, status: "running" };
-      attempts.push(attempt);
-      save("proposals");
-      const result = await adapters[provider].execute(participant, { inputRevision, brief },
-        plan.capabilities[id].fingerprint, { timeoutMs: plan.timeoutMs, signal });
-      results[i] = result;
-      attempt.status = result.failure ?? "completed";
-      save("proposals");
-      if (n === 2 || !["transient", "timeout"].includes(result.failure)) return;
-    }
-  }));
-  const failed = jobs.find((job) => job.status === "rejected");
-  if (failed) throw failed.reason;
+  async function collect(stage, outputs, packetFor, validate = (result) => result) {
+    const jobs = await Promise.allSettled(plan.participants.map(async (participant, i) => {
+      if (outputs[i] && !outputs[i].failure) return;
+      const { id, provider } = participant;
+      const packet = { inputRevision, brief, ...packetFor(i) };
+      for (let n = 1; !signal.aborted; n++) {
+        const attempt = { id, participant, stage, status: "running" };
+        attempts.push(attempt);
+        save(stage);
+        const response = await adapters[provider].execute(participant, packet,
+          plan.capabilities[id].fingerprint, { timeoutMs: plan.timeoutMs, signal, requireDecisions: peer });
+        const result = validate(response, packet, i);
+        outputs[i] = result;
+        attempt.status = result.failure ?? "completed";
+        save(stage);
+        if (n === 2 || !["transient", "timeout"].includes(result.failure)) return;
+      }
+    }));
+    const failed = jobs.find((job) => job.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  await collect("proposals", results, () => peer ? { instruction: proposalInstruction } : {});
   const count = results.filter((r) => r?.proposal).length;
-  return save(!signal.aborted && count >= 2 ? "synthesis" : "paused");
+  if (signal.aborted || count < 2) return save("paused");
+  if (!peer) return save("synthesis");
+  round.reviewKey = reviewKey();
+  round.reviews = reusable();
+  round.mappings = plan.participants.map(({ id }, i) =>
+    round.reviews[i]?.assessments ? prior.mappings[i] : assignment(results, id));
+  await collect("cross-review", round.reviews, (i) => reviewPacket(round.mappings[i], results, plan.weights),
+    (response, packet, i) => assess(response, packet, round.mappings[i], plan.weights));
+  if (signal.aborted) return save("paused");
+  round.comparison = compare(results, round.reviews, plan.weights);
+  round.complete = round.comparison.every(({ overall, decisions }) =>
+    [overall, ...decisions].every((score) => !score.missing.length));
+  return save("comparison");
 }
 
 export function saveSynthesis(dir, state, final) {

@@ -170,7 +170,7 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
       const { stdout, failure } = await invoke(cli.path, options({ model, effort }), cwd, {
         instruction: 'Using only this packet, return JSON {"proposal":"standalone revision in the requested form"}.' +
           " Respect binding constraints and settled decisions. Include evidence and open questions. Use no tools.",
-        ...packet, perspective,
+        ...packet, perspective: packet.peers ? undefined : perspective,
       }, controls);
       if (failure) return { ...result, failure };
       if (readdirSync(cwd).length) return { ...result, failure: "isolation" };
@@ -179,8 +179,14 @@ export function packetAdapter({ provider, command = provider, flags, versionPatt
         if (observed) result.observed = observed;
         result.usage = usage;
         if (failure) return { ...result, failure };
-        const { proposal } = JSON.parse(text);
+        const { proposal, decisions, reviews } = JSON.parse(text);
+        if (packet.peers) return { ...result, reviews };
         if (typeof proposal !== "string" || !proposal.trim()) throw new Error();
+        if (controls.requireDecisions) {
+          if (!Array.isArray(decisions) || !decisions.length ||
+              !decisions.every((d) => typeof d === "string" && d.trim())) throw new Error();
+          return { ...result, proposal, decisions };
+        }
         return { ...result, proposal };
       } catch {
         return { ...result, failure: "invalid response" };
