@@ -4,8 +4,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-function git(...args) {
-  return execFileSync("git", ["rev-parse", ...args], { encoding: "utf8" }).trimEnd();
+function revParse(...args) {
+  // A separate Git directory may end in whitespace. Remove only Git's line terminator.
+  return execFileSync("git", ["rev-parse", ...args], { encoding: "utf8" }).replace(/\n$/, "");
 }
 
 const fields = [
@@ -27,7 +28,7 @@ function preview(file) {
   if (!Array.isArray(perspectives) || !perspectives.every(hasText)) {
     throw new Error("Expected perspectives to be an array of nonempty strings.");
   }
-  const input = { inputRevision: git("HEAD"), brief, perspectives };
+  const input = { inputRevision: revParse("HEAD"), brief, perspectives };
   const version = createHash("sha256").update(JSON.stringify(input)).digest("hex");
   return { ...input, version };
 }
@@ -35,7 +36,7 @@ function preview(file) {
 function confirm(file, version) {
   const reviewed = preview(file);
   if (reviewed.version !== version) throw new Error("Inputs changed. Run preview again.");
-  const runs = join(git("--path-format=absolute", "--git-common-dir"), "panel", "runs");
+  const runs = join(revParse("--path-format=absolute", "--git-common-dir"), "panel", "runs");
   mkdirSync(runs, { recursive: true, mode: 0o700 });
   const record = { ...reviewed, runId: randomUUID() };
   const dir = join(runs, record.runId);

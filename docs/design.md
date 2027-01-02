@@ -149,8 +149,8 @@ discussion, a resumed handoff, a saved brief or the document the user names. In 
 list missing context and ask for it. Grilling may have recorded only terms and selected decisions.
 Keep unanswered questions open. Only the user can change a binding constraint.
 
-For this first stage, use the source helper from the target repository, with an absolute path
-to `skills/panel/panel.mjs`. Shared installation and participant execution come later.
+Run the commands in the target repository. Set `helper` to the absolute path of
+`skills/panel/panel.mjs` in a checkout of this source repository. The shared install omits it.
 Prepare a private UTF-8 JSON file outside the checkout. Include only permitted material and
 remove credentials. For example, a user deciding how to handle conflicting edits might review
 this draft.
