@@ -75,6 +75,94 @@ function confirmed(t, perspectives = []) {
   return { ...fixtureData, runId, file, plan };
 }
 
+test("peer scoring protects independent packets and counts only valid assessments", (t) => {
+  const { dir, install, ok, run, runId, file, plan, calls } = confirmed(t, ["Recovery"]);
+  install("codex", "--model <MODEL>", "Logged in", `
+    if (args === "--version") {
+      console.log("codex-cli 0.180.0");
+      process.exit(0);
+    }
+    const fs = require("node:fs");
+    const log = (name) => require("node:path").join(__dirname, ".git", name);
+    const input = JSON.parse(fs.readFileSync(0, "utf8"));
+    const id = args.split("--model ")[1]?.split(" ")[0];
+    let answer = "isolated";
+    if (input.peers) {
+      fs.writeFileSync(log(id), JSON.stringify(input));
+      const deadline = Date.now() + 10000;
+      while (!["oak", "ash", "elm", "fir"].every(name => fs.existsSync(log(name)))) {
+        if (Date.now() > deadline) process.exit(2);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+      const grade = (value) => ({
+        scores: { alignment: value, feasibility: 1, simplicity: 1, completeness: 1, risks: 1, originality: 1, clarity: 1 },
+        critique: "withheld-canary",
+      });
+      const reviews = input.peers.map(({ label, proposal }) => ({
+        label, overall: grade(proposal === "A" ? 5 : 3),
+        decisions: id === "ash" ? [] : [grade(5), grade(1)],
+      })).reverse();
+      if (id === "elm") reviews[0].overall.scores.risks = 6;
+      if (id === "fir") reviews.push(reviews[0]);
+      answer = JSON.stringify({ reviews });
+    } else if (input.brief) {
+      if (id === "fir") process.exit(2);
+      if (id === "elm") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+      answer = JSON.stringify({ proposal: { oak: "A", ash: "B", elm: "C" }[id],
+        decisions: ["store", "sync"], author: id });
+    }
+    for (const event of [{ type: "thread.started", thread_id: String(process.pid) }, { type: "turn.started" },
+      { type: "item.completed", item: { type: "agent_message", text: answer } },
+      { type: "turn.completed", usage: { output_tokens: 17 } }]) console.log(JSON.stringify(event));
+    process.exitCode = 0;
+  `);
+  const models = ["oak", "ash", "elm", "fir"];
+  const request = { share: { brief: ["codex"], peers: ["invoker"] },
+    participants: models.map((model) => ({ provider: "codex", model, effort: "high" })) };
+  ok("isolation");
+  const denied = plan(request);
+  assert.equal(denied.runnable, false);
+  assert.equal(run("review", runId, denied.approval, file).status, 1);
+  request.share.peers.push("codex");
+  const approved = plan(request);
+  assert.equal(approved.runnable, true);
+  assert.equal(run("quick", runId, approved.approval, file).status, 1);
+  const result = ok("review", runId, approved.approval, file);
+  assert.equal(calls().filter((s) => s.startsWith("codex exec")).length, 9);
+  assert.equal(result.stage, "comparison");
+  assert.equal(result.coverage, "reduced");
+  assert.ok(result.anonymity);
+  const labels = new Set();
+  for (const [i, model] of models.entries()) {
+    const packet = JSON.parse(readFileSync(join(dir, ".git", model), "utf8"));
+    assert.doesNotMatch(JSON.stringify(packet), /withheld-canary|Recovery|oak|ash|elm|fir|codex|\bp[1-4]\b/);
+    assert.deepEqual(packet.peers.map((p) => p.proposal).sort(), ["A", "B", "C"].filter((_, j) => i !== j));
+    for (const peer of packet.peers) {
+      assert.deepEqual(Object.keys(peer).sort(), ["decisions", "label", "proposal"]);
+      assert.deepEqual(peer.decisions, ["store", "sync"]);
+      labels.add(peer.label);
+    }
+  }
+  assert.equal(labels.size, 9);
+  assert.deepEqual(result.reviews.map((r) => r.failure), [undefined, undefined, "invalid response", "invalid response"]);
+  const [a, b, c] = result.comparison;
+  assert.equal(a.id, "p1");
+  assert.deepEqual(a.overall, { mean: 2, n: 1, missing: ["p3", "p4"] });
+  assert.deepEqual(a.decisions[0], { mean: null, n: 0, missing: ["p2", "p3", "p4"] });
+  assert.deepEqual(b.overall, { mean: 1.5, n: 1, missing: ["p3", "p4"] });
+  assert.deepEqual(c.overall, { mean: 1.5, n: 2, missing: ["p4"] });
+  assert.deepEqual(c.decisions.map((d) => d.mean), [2, 1]);
+  request.weights = { alignment: 3, feasibility: 1, simplicity: 0, completeness: 0, risks: 0, originality: 0, clarity: 0 };
+  plan(request);
+  const recovery = ok("resume", runId, file);
+  assert.deepEqual(recovery.repeat, ["p4"]);
+  assert.equal(recovery.maximumReviewCalls, 8);
+  const revised = ok("resume", runId, recovery.approval, file);
+  assert.equal(revised.comparison[0].overall.mean, 4);
+  assert.equal(revised.comparison[1].overall.mean, 2.5);
+  assert.equal(calls().filter((s) => s.startsWith("codex exec")).length, 12);
+});
+
 function quick(t, behavior = "") {
   const setup = confirmed(t, ["Recovery", "Simplicity"]);
   const { dir, env, install } = setup;
